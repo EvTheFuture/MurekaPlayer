@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.399";
+    const VERSION = "2.0.1.400";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -92026,7 +92026,7 @@
     <div id="overlayText">The music is set to play in this browser. Tap to start it here.</div>
     <div id="overlayChoices">
         <button id="resume" type="button">Play only here</button>
-        <button id="overlayOther" type="button">Play on both</button>
+        <button id="overlayOther" type="button">Play here too</button>
         <button id="toPhone" type="button">Play only on the Android device</button>
         <button id="overlayNone" type="button">No music in this browser</button>
     </div>
@@ -103095,8 +103095,8 @@
         // other way here next, then the Android device alone
         $("overlayText").textContent = dual ? "The music is set to play here and on the Android device. Tap to start it here."
             : "The music is set to play in this browser. Tap to start it here.";
-        $("resume").textContent = dual ? "Play on both" : "Play only here";
-        $("overlayOther").textContent = dual ? "Play only here" : "Play on both";
+        $("resume").textContent = dual ? "Play here too" : "Play only here";
+        $("overlayOther").textContent = dual ? "Play only here" : "Play here too";
         $("overlayNone").style.display = alone ? "none" : "block";
 
         syncAudio();
@@ -117668,7 +117668,7 @@
                 fn: function () {
                     go(false);
                 } },
-            { label: "Play on both", sub: "Here and on the Android device, in step", cls: both ? "inset" : "", tick: both ? undefined : false,
+            { label: "Play here too", sub: "The Android device plays on, in step", cls: both ? "inset" : "", tick: both ? undefined : false,
                 fn: function () {
                     go(true);
                 } },
@@ -118761,7 +118761,7 @@
                 const s = state;
 
                 if (!s || s.dual !== true || !s.src || !unlocked || localMute) {
-                    return "Measuring needs Play on both with this browser playing.";
+                    return "Measuring needs Play here too with this browser playing.";
                 }
 
                 // The pattern asked for, then waited for until the phone tells
