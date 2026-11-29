@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.401";
+    const VERSION = "2.0.1.402";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -12338,12 +12338,13 @@
             return (n ? "#" + n + " " : "") + "\"" + (s.title || "Untitled") + "\"";
         });
         const more = songs.length - names.length;
+        const named = names.join(", ") + (more > 0 ? " and " + more + " more" : "");
         const title = songs.length === 1 ? "A new song" : songs.length + " new songs";
         // Said when the filters as they are now would leave some out
         const outside = songs.filter(function (s) {
             return !passesFilters(s);
         }).length;
-        const text = (inSet ? "In the set \"" + inSet + "\" now. " : "") + names.join(", ") + (more > 0 ? " and " + more + " more" : "")
+        const text = (inSet ? "In the set \"" + inSet + "\" now. " : "") + named
             + ". Where in the play queue do " + (songs.length === 1 ? "it" : "they") + " go? Left out, "
             + (songs.length === 1 ? "it still shows" : "they still show") + " in the Mureka list."
             + (outside === 0 ? "" : songs.length === 1 ? " The filters set now leave it out of the list."
@@ -12360,12 +12361,14 @@
         // they can be left out now with these
         const making = cache.songs.filter(isPendingSong).length;
         const setChoices = inSet ? [] : newSongSetChoices(songs);
-        const ask = { n: newAskSeq, title: title, text: text, songs: songs, making: making, sets: setChoices, el: null };
+        const ask = { n: newAskSeq, title: title, text: text, named: named, songs: songs, making: making, sets: setChoices, el: null };
 
         // Into a set first, then asked again where in the queue
         const intoSet = setChoices.length > 0 ? [{ label: "Put in a set first", ring: true, fn: function () {
 
-            ask.pickEl = askChoices("Which set?\nThe new " + (songs.length === 1 ? "song goes" : "songs go") + " in it, then where in the play queue is asked again.",
+            // Which songs they are, so the set can be picked for them
+            ask.pickEl = askChoices("Which set?\n" + named + (songs.length === 1 ? " goes" : " go")
+                + " in it, then where in the play queue is asked again.",
                 setChoices.map(function (o, i) {
 
                     return {
@@ -44055,7 +44058,7 @@
             },
             forceAsk: forcePending ? { id: String(forcePending.song.song_id), text: forcePending.text } : null,
             goneAsk: goneAsk ? { n: goneAsk.n, title: goneAsk.title, text: goneAsk.text } : null,
-            newAsk: newAsk ? { n: newAsk.n, title: newAsk.title, text: newAsk.text, making: newAsk.making || 0, sets: newAsk.sets || [] } : null,
+            newAsk: newAsk ? { n: newAsk.n, title: newAsk.title, text: newAsk.text, named: newAsk.named || "", count: newAsk.songs.length, making: newAsk.making || 0, sets: newAsk.sets || [] } : null,
             setAsk: setAsk ? { n: setAsk.n, title: setAsk.title, text: setAsk.text, options: setAsk.options } : null,
 
             // The training of the volume steps and the volume steps by hand,
@@ -127610,7 +127613,8 @@
                         }
                     };
                 }));
-                choiceText("The new songs go in it, then where in the play queue is asked again.");
+                // Which songs they are, so the set can be picked for them
+                choiceText((ask.named ? ask.named + (Number(ask.count) === 1 ? " goes" : " go") : "The new songs go") + " in it, then where in the play queue is asked again.");
             } }
         ] : [], [
             { icon: "queue", label: "Replace the queue", cls: "danger", fn: function () {

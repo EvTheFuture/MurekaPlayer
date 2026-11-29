@@ -43724,7 +43724,8 @@
                         }
                     };
                 }));
-                choiceText("The new songs go in it, then where in the play queue is asked again.");
+                // Which songs they are, so the set can be picked for them
+                choiceText((ask.named ? ask.named + (Number(ask.count) === 1 ? " goes" : " go") : "The new songs go") + " in it, then where in the play queue is asked again.");
             } }
         ] : [], [
             { icon: "queue", label: "Replace the queue", cls: "danger", fn: function () {
