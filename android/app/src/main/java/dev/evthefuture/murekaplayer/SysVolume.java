@@ -498,8 +498,8 @@ final class SysVolume {
         // Each gap at least half its even share, so with twice the steps
         // Android has or more, every gap has a level between its two steps
         // however few dB lie between them, the rest by the dB
-        int gaps = Math.max(1, max - 1);
-        int least = total >= 2 * gaps ? Math.max(2, total / gaps / 2) : 1;
+        int gapCount = Math.max(1, max - 1);
+        int least = total >= 2 * gapCount ? Math.max(2, total / gapCount / 2) : 1;
 
         for (int s = 2; s <= max; s++) {
 
