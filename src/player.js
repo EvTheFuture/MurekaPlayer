@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.398";
+    const VERSION = "2.0.1.399";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -43699,6 +43699,11 @@
     // to this phone's place, see dualStep in the web view
     let hostDual = false;
 
+    // The browser that last asked for the music, "*" for every browser, and
+    // a count of the asks, so each browser knows a new one from the last
+    let hostAudioWho = "*";
+    let hostAudioSeq = 0;
+
     // Whether the phone plays along silently, the browser alone heard
     function phoneHushed() {
         return hostCarAudio && !hostDual;
@@ -44139,6 +44144,8 @@
             repeat: repeatMode,
             carAudio: hostCarAudio,
             dual: hostCarAudio && hostDual,
+            audioWho: hostAudioWho,
+            audioSeq: hostAudioSeq,
 
             // How long after its play head this phone's sound is heard, its
             // way out, Bluetooth say, as the sound engine tells it, for a
@@ -51208,9 +51215,20 @@
             }
         } else if (cmd === "carAudio") {
 
-            // "both" heard in the browser and here at once
-            hostDual = arg === "both";
-            hostCarAudio = hostDual || arg === true || arg === "true" || arg === 1;
+            // "both" heard in the browser and here at once. From a browser
+            // { mode, who, all }: the browser asking, which alone starts
+            // playing, the others staying quiet, unless all
+            const o = arg && typeof arg === "object" ? arg : { mode: arg };
+            const mode = o.mode;
+
+            hostDual = mode === "both";
+            hostCarAudio = hostDual || mode === true || mode === "true" || mode === 1;
+
+            if (hostCarAudio) {
+                hostAudioWho = o.all === true ? "*" : String(o.who || "*");
+                hostAudioSeq += 1;
+            }
+
             applyCarAudioVolume();
 
             if (!hostDual && hostBeepEvery) {
@@ -100921,7 +100939,7 @@
 
                 theaterAsked = true;
                 dbgLog("Page", "Tesla fullscreen, the music moves to this browser");
-                send("carAudio", true);
+                send("carAudio", { mode: true, who: clientId });
             }
 
             return;
@@ -104993,6 +105011,19 @@
     let dualSettle = 0;
     let dualLogged = 0;
 
+    // On an iPhone or iPad the song goes through the sound engine, and
+    // there a changed speed, or a jump asked for again before the last
+    // one took, plays choppy. So there it is never steered: only put on
+    // its place when off by more than 80 ms for two seconds, at most once
+    // in 15 s, and left three seconds after a jump before it is read again
+    const DUAL_IOS_JUMP_S = 0.08;
+    const DUAL_IOS_OFF_MS = 2000;
+    const DUAL_IOS_EVERY_MS = 15000;
+    const DUAL_IOS_SETTLE_MS = 3000;
+    let dualIosOffSince = 0;
+    let dualIosJumpAt = 0;
+    let dualIosJumps = 0;
+
     // Held at the normal speed while the delay is measured, see
     // dualCalMeasure
     let dualCalHold = false;
@@ -105475,7 +105506,12 @@
                 + dualPartsText());
             audio.playbackRate = 1;
             dualErr = null;
-            dualSettle = now + 700;
+            dualIosOffSince = 0;
+            dualSettle = now + (volumeFixed ? DUAL_IOS_SETTLE_MS : 700);
+
+            if (volumeFixed) {
+                dualIosJumps++;
+            }
 
             try {
                 audio.currentTime = Math.max(0, target + 0.05);
@@ -105490,6 +105526,12 @@
         // guard against fingerprinting rounds it, so the difference is
         // smoothed well before it steers
         dualErr = dualErr === null ? err : dualErr * 0.85 + err * 0.15;
+
+        if (volumeFixed) {
+
+            dualStepIos(now, target);
+            return;
+        }
 
         // Steered past 15 ms, left be within 3, in between as it was
         const off = Math.abs(dualErr);
@@ -105509,6 +105551,49 @@
             dbgLog("Audio", "in step with the Android device within " + Math.round(off * 1000) + " ms, playing at "
                 + (audio.playbackRate * 100).toFixed(1) + " %, the speed changed " + dualRateChanges + " times in 30 s, " + dualPartsText());
             dualRateChanges = 0;
+        }
+    }
+
+    // Kept in step on an iPhone or iPad by jumps alone, see DUAL_IOS_JUMP_S
+    function dualStepIos(now, target) {
+
+        const off = Math.abs(dualErr);
+
+        if (audio.playbackRate !== 1) {
+            audio.playbackRate = 1;
+        }
+
+        if (off <= DUAL_IOS_JUMP_S) {
+            dualIosOffSince = 0;
+        } else if (!dualIosOffSince) {
+            dualIosOffSince = now;
+        }
+
+        if (dualIosOffSince && now - dualIosOffSince >= DUAL_IOS_OFF_MS && now - dualIosJumpAt >= DUAL_IOS_EVERY_MS) {
+
+            dbgLog("Audio", "in step with the Android device again, put " + (dualErr > 0 ? "back " : "on ") + Math.round(off * 1000)
+                + " ms, the speed is not changed on an iPhone or iPad, " + dualPartsText());
+            dualIosJumpAt = now;
+            dualIosJumps++;
+            dualIosOffSince = 0;
+            dualErr = null;
+            dualSettle = now + DUAL_IOS_SETTLE_MS;
+
+            try {
+                audio.currentTime = Math.max(0, target + 0.05);
+            } catch (e) {
+                // Tried again later
+            }
+
+            return;
+        }
+
+        if (now - dualLogged > 30000) {
+
+            dualLogged = now;
+            dbgLog("Audio", "in step with the Android device within " + Math.round(off * 1000) + " ms, the speed kept as it is on an iPhone or iPad, "
+                + dualIosJumps + " jumps in 30 s, " + dualPartsText());
+            dualIosJumps = 0;
         }
     }
 
@@ -115493,6 +115578,7 @@
         phoneSeen = true;
         noteVolKey(s);
         noteVolChange(s);
+        followAudioWho(s);
         volSayNumbers();
         paintPlayingRating(s);
 
@@ -117147,6 +117233,36 @@
         syncAudio();
     }
 
+    // The music is played in the browser that asked for it, or in every
+    // browser when asked so, the others going quiet; a quiet browser is
+    // put back by its own choice. An ask made before this page came is
+    // not followed, the choice kept in this browser stands
+    let audioSeqSeen = -1;
+
+    function followAudioWho(s) {
+
+        if (typeof s.audioSeq !== "number" || s.audioSeq === audioSeqSeen) {
+            return;
+        }
+
+        const first = audioSeqSeen < 0;
+
+        audioSeqSeen = s.audioSeq;
+
+        if (first || !s.carAudio) {
+            return;
+        }
+
+        const mine = s.audioWho === "*" || s.audioWho === clientId;
+
+        if (mine === !localMute) {
+            return;
+        }
+
+        dbgLog("Audio", mine ? "asked to play in every browser, this one plays" : "another browser asked for the music, this one stays quiet");
+        setLocalMute(!mine);
+    }
+
     // The phone's choice shows where the phone's sound goes: a Bluetooth
     // icon while it goes out over Bluetooth, with the device's name, and a
     // phone otherwise. The app tells, from where Android sends media
@@ -117532,17 +117648,22 @@
     // close button, Escape or a swipe
     function openMusicHere(picked) {
 
-        const go = function (both) {
+        const go = function (both, all) {
 
             setLocalMute(false);
             unlockAudio();
-            send("carAudio", both ? "both" : true);
+            send("carAudio", { mode: both ? "both" : true, who: clientId, all: all === true });
+
+            if (all) {
+                toast("Music in every connected browser", "note");
+            }
+
             openMusicHere(both ? "both" : "only");
         };
         const only = picked ? picked === "only" : !!state && state.carAudio && !state.dual;
         const both = picked ? picked === "both" : !!state && state.dual === true;
-
-        openChoice("Music in this browser", [
+        const many = !!state && Number(state.clients) > 1;
+        const rows = [
             { label: "Play only here", sub: "The Android device goes quiet", cls: only ? "inset" : "", tick: only ? undefined : false,
                 fn: function () {
                     go(false);
@@ -117556,7 +117677,19 @@
                 closeSongMenu();
                 openDualDelay();
             } }
-        ]);
+        ];
+
+        // The way picked is for this browser alone, the others stay quiet
+        // until asked there, or all at once from here
+        if (many) {
+
+            rows.splice(2, 0, { label: "Play everywhere", sub: "Every connected browser, " + (only ? "the Android device quiet" : "and the Android device, in step"),
+                tick: false, fn: function () {
+                    go(!only, true);
+                } });
+        }
+
+        openChoice("Music in this browser", rows);
     }
 
     // How much later this browser plays than the phone, in words
@@ -119087,7 +119220,7 @@
         const both = !(state && state.dual === true);
 
         unlockAudio();
-        send("carAudio", both ? "both" : true);
+        send("carAudio", { mode: both ? "both" : true, who: clientId });
         render();
     });
 
