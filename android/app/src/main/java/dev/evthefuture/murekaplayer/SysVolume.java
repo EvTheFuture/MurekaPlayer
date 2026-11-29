@@ -484,22 +484,28 @@ final class SysVolume {
         int[] out = new int[max + 1];
         int given = 0;
 
+        // Each gap at least half its even share, so with twice the steps
+        // Android has or more, every gap has a level between its two steps
+        // however few dB lie between them, the rest by the dB
+        int gaps = Math.max(1, max - 1);
+        int least = total >= 2 * gaps ? Math.max(2, total / gaps / 2) : 1;
+
         for (int s = 2; s <= max; s++) {
 
             want[s] = total * want[s] / sum;
-            out[s] = Math.max(1, Math.round(want[s]));
+            out[s] = Math.max(least, Math.round(want[s]));
             given += out[s];
         }
 
         // Too many: one off the gap furthest over its share that has more
-        // than one. Too few: one onto the gap furthest under its share
+        // than its least. Too few: one onto the gap furthest under its share
         while (given != total) {
 
             int pick = -1;
 
             for (int s = 2; s <= max; s++) {
 
-                if (given > total && out[s] > 1 && (pick < 0 || out[s] - want[s] > out[pick] - want[pick])) {
+                if (given > total && out[s] > least && (pick < 0 || out[s] - want[s] > out[pick] - want[pick])) {
                     pick = s;
                 }
 
