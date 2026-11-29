@@ -22206,6 +22206,12 @@
     let listTotal = 0;
     let listLoaded = 0;
     let listBusy = false;
+
+    // Where the list was scrolled to while it is read again to keep its
+    // place, see keepListPlace, else -1. The rows shown stay until the
+    // first page comes, and each page puts the list back there, so it
+    // never shows its top or the playing song meanwhile
+    let listKeepAt = -1;
     let listQuery = "";
     let listToken = 0;
     let searchTimer = null;
@@ -22970,9 +22976,14 @@
             listToken += 1;
             listLoaded = 0;
             listBusy = false;
-            clearRows();
-            quietScroll();
-            $("rows").scrollTop = 0;
+            listKeepAt = typeof done === "function" ? $("rows").scrollTop : -1;
+
+            if (listKeepAt < 0) {
+
+                clearRows();
+                quietScroll();
+                $("rows").scrollTop = 0;
+            }
         }
 
         if (listBusy) {
@@ -23006,6 +23017,11 @@
 
             const first = typeof data.offset === "number" ? data.offset : listLoaded;
 
+            // Read again to keep the place: the old rows go only now
+            if (listKeepAt >= 0 && listLoaded === 0) {
+                clearRows();
+            }
+
             listTotal = data.total;
             listLoaded += data.songs.length;
             listPlayingAt = typeof data.playingAt === "number" ? data.playingAt : -1;
@@ -23032,6 +23048,12 @@
             noteFilters(data.filters);
             paintListCount(data);
             sizeCountRoom();
+
+            if (listKeepAt >= 0) {
+
+                quietScroll();
+                $("rows").scrollTop = listKeepAt;
+            }
 
             if (done) {
                 done();
@@ -23115,6 +23137,7 @@
                 return;
             }
 
+            listKeepAt = -1;
             quietScroll();
             box.scrollTop = keep;
         };
@@ -23135,9 +23158,12 @@
                 return;
             }
 
+            miniKeepAt = -1;
+            miniQuietUntil = Date.now() + 400;
             box.scrollTop = keep;
         };
 
+        $("miniRows").dataset.seeking = "";
         loadMini(true, more, Math.min(200, want));
     }
 
@@ -30065,6 +30091,10 @@
     let miniQuery = "";
     let miniSearchTimer = null;
     let miniBusy = false;
+
+    // Where the small list was scrolled to while it is read again to keep
+    // its place, as listKeepAt for the big one
+    let miniKeepAt = -1;
     let miniPlaying = "";
 
     installPull({ rows: $("miniRows"), ring: $("miniPull"), noMousePull: true, reload: function () {
@@ -30888,8 +30918,14 @@
             miniToken += 1;
             miniLoaded = 0;
             miniBusy = false;
-            clearMiniRows();
-            $("miniRows").scrollTop = 0;
+            miniKeepAt = typeof done === "function" ? $("miniRows").scrollTop : -1;
+
+            if (miniKeepAt < 0) {
+
+                clearMiniRows();
+                $("miniRows").scrollTop = 0;
+            }
+
             hideMiniEdge();
         }
 
@@ -30924,6 +30960,11 @@
             }
 
             let place = typeof data.offset === "number" ? data.offset : miniLoaded;
+
+            // Read again to keep the place: the old rows go only now
+            if (miniKeepAt >= 0 && miniLoaded === 0) {
+                clearMiniRows();
+            }
 
             miniTotal = data.total;
             miniLoaded += data.songs.length;
@@ -30964,8 +31005,14 @@
             miniPlayingAt = playingAt;
             miniPlayingAtId = askedFor;
 
-            // Read again at the top, it stays there
-            if (reset && stayTop) {
+            // Read again to keep the place, put back there, never sent on
+            // to the playing song, which left a song just put in the queue
+            // and the songs around it out of sight
+            if (miniKeepAt >= 0) {
+
+                miniQuietUntil = Date.now() + 400;
+                $("miniRows").scrollTop = miniKeepAt;
+            } else if (reset && stayTop) {
 
                 miniFollow = false;
                 miniQuietUntil = Date.now() + 400;
