@@ -481,6 +481,17 @@ final class SysVolume {
             return null;
         }
 
+        // Half by the dB, half leaning to the quiet end: the lowest gap
+        // weighs most, the loudest least, as a small change is heard most
+        // at a low volume, whatever the curve says of the dB there
+        float tiltSum = (max - 1) * max / 2f;
+
+        for (int s = 2; s <= max; s++) {
+            want[s] = 0.5f * want[s] / sum + 0.5f * (max - s + 1) / tiltSum;
+        }
+
+        sum = 1;
+
         int[] out = new int[max + 1];
         int given = 0;
 
