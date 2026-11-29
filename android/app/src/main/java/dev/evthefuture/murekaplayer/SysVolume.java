@@ -817,8 +817,40 @@ final class SysVolume {
             + (step != was ? " from " + was + (wait > 0 ? " after " + wait + " ms" : " at once") : "")
             + (step > 0 ? " at " + Math.round(stepDb(step, max, type, own) * 10) / 10f + " dB" : "")
             + ", the player at " + Math.round(fineGain * 1000) / 10f + "%"
-            + (handDb > 0 ? ", " + handDb + " dB a step set by hand"
-                : (own ? ", the output's own curve" : ", Android's usual curve")));
+            + ", " + curveName(own));
+    }
+
+    // Which steps the level goes by, in words for the log: the steps
+    // trained by ear or typed, this speaker's own or those for every
+    // output, a step size set by hand, or what Android says
+    private static String curveName(boolean own) {
+
+        if (gaps != null && !gaps.isEmpty()) {
+            return (gaps == gapsFallback ? "the steps trained for every output" : "the steps trained for this speaker") + " " + gapsText();
+        }
+
+        if (handDb > 0) {
+            return handDb + " dB a step set by hand";
+        }
+
+        return own ? "Android's curve for this output" : "Android's usual curve";
+    }
+
+    // The trained steps as step:dB, the gap from the step below
+    private static String gapsText() {
+
+        StringBuilder b = new StringBuilder("(");
+
+        for (Map.Entry<Integer, Float> e : gaps.entrySet()) {
+
+            if (b.length() > 1) {
+                b.append(' ');
+            }
+
+            b.append(e.getKey()).append(':').append(Math.round(e.getValue() * 10) / 10f);
+        }
+
+        return b.append(')').toString();
     }
 
     // The step waiting for the player's share to be heard put in, now
@@ -1142,6 +1174,16 @@ final class SysVolume {
             gaps = gapsFallback;
         } else if (handFallback > 0) {
             handDb = handFallback;
+        }
+
+        // In the log which steps the level goes by on this output
+        try {
+
+            int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+
+            Hub.note("Volume", "more steps on " + key + " go by " + curveName(max > 1 && hasCurve(outputType(), max)));
+        } catch (RuntimeException e) {
+            // Told with the next step instead
         }
 
         return true;
