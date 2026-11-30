@@ -1200,8 +1200,15 @@ final class WebViewServer {
             } else if ("GET".equals(method) && "/menu".equals(path)) {
 
                 // What the long press menu offers for one song, the id goes
-                // in quoted, as data
-                sendCall(out, "__murekaHostSongMenu", JSONObject.quote(param(query, "id")));
+                // in quoted, as data. With similar=1 the songs alike too,
+                // which the phone takes a while to weigh, so waited for longer
+                boolean similar = "1".equals(param(query, "similar"));
+
+                if (similar) {
+                    sendCall(out, "__murekaHostSongMenu", "{\"id\":" + JSONObject.quote(param(query, "id")) + ",\"similar\":true}", 14000);
+                } else {
+                    sendCall(out, "__murekaHostSongMenu", JSONObject.quote(param(query, "id")));
+                }
             } else if ("GET".equals(method) && "/audio".equals(path)) {
                 sendAudio(out, param(query, "url"));
             } else if ("GET".equals(method) && "/cover".equals(path)) {

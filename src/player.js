@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.402";
+    const VERSION = "2.0.1.403";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -44440,6 +44440,17 @@
         return names.length > 0 ? names : (which === "mobile" ? ["repeat", "shuffle", "stop", "play"] : ["repeat", "shuffle", "stop", "play", "songs"]);
     }
 
+    // The song menu asked for by the phone's web server: the song's id, or
+    // { id, similar } with the songs alike wanted too
+    function hostSongMenuAsked(asked) {
+
+        if (asked && typeof asked === "object") {
+            return hostSongMenu(asked.id, asked.similar === true);
+        }
+
+        return hostSongMenu(asked, false);
+    }
+
     // Everything the song menu needs for one song, the same choices the
     // phone's long press menu offers
     // The songs alike only when asked: weighing every song of the library
@@ -51351,7 +51362,7 @@
         window.__murekaHostPlayAsked = hostPlayAsked;
         window.__murekaHostQueue = hostQueue;
         window.__murekaHostPanel = hostPanel;
-        window.__murekaHostSongMenu = hostSongMenu;
+        window.__murekaHostSongMenu = hostSongMenuAsked;
         window.__murekaHostStateParts = hostStateParts;
         window.__murekaHostSongInfo = hostSongInfo;
         window.__murekaHostSongPart = hostSongPart;
@@ -124335,8 +124346,13 @@
             fetchJson("/menu?id=" + esc(m.id) + "&similar=1", 15000).then(function (full) {
 
                 if (full && full.id === m.id && Array.isArray(full.similar)) {
+
                     askSimilarHere(full, fresh);
+                    return;
                 }
+
+                // Never left without a word
+                toast("The similar songs could not be read", "bad");
             }).catch(function () {
                 toast("The similar songs could not be read", "bad");
             });

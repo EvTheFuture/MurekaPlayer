@@ -40446,8 +40446,13 @@
             fetchJson("/menu?id=" + esc(m.id) + "&similar=1", 15000).then(function (full) {
 
                 if (full && full.id === m.id && Array.isArray(full.similar)) {
+
                     askSimilarHere(full, fresh);
+                    return;
                 }
+
+                // Never left without a word
+                toast("The similar songs could not be read", "bad");
             }).catch(function () {
                 toast("The similar songs could not be read", "bad");
             });
