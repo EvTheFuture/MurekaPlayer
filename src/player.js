@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.403";
+    const VERSION = "2.0.1.404";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -106918,7 +106918,7 @@
             const first = typeof data.offset === "number" ? data.offset : listLoaded;
 
             // Read again to keep the place: the old rows go only now
-            if (listKeepAt >= 0 && listLoaded === 0) {
+            if (reset) {
                 clearRows();
             }
 
@@ -106949,7 +106949,9 @@
             paintListCount(data);
             sizeCountRoom();
 
-            if (listKeepAt >= 0) {
+            // Put back only by the pages read again to keep the place. Any
+            // other page, read as the list is scrolled on, leaves it be
+            if (listKeepAt >= 0 && done) {
 
                 quietScroll();
                 $("rows").scrollTop = listKeepAt;
@@ -107029,7 +107031,20 @@
         const box = $("rows");
         const keep = box.scrollTop;
         const want = Math.max(listLoaded, PAGE);
+        let token = 0;
         const more = function () {
+
+            // Read again from elsewhere meanwhile, that one goes on
+            if (token !== listToken) {
+                return;
+            }
+
+            // A page read for the scrolling first, this one after it
+            if (listBusy) {
+
+                setTimeout(more, 150);
+                return;
+            }
 
             if (listLoaded < want && listLoaded < listTotal) {
 
@@ -107037,12 +107052,18 @@
                 return;
             }
 
+            // Scrolled by hand meanwhile, left where it was scrolled to
+            if (listKeepAt >= 0) {
+
+                quietScroll();
+                box.scrollTop = keep;
+            }
+
             listKeepAt = -1;
-            quietScroll();
-            box.scrollTop = keep;
         };
 
         loadList(true, more);
+        token = listToken;
     }
 
     function keepMiniPlace() {
@@ -107050,7 +107071,20 @@
         const box = $("miniRows");
         const keep = box.scrollTop;
         const want = Math.max(miniLoaded, PAGE);
+        let token = 0;
         const more = function () {
+
+            // Read again from elsewhere meanwhile, or closed
+            if (token !== miniToken || !miniOpen) {
+                return;
+            }
+
+            // A page read for the scrolling first, this one after it
+            if (miniBusy) {
+
+                setTimeout(more, 150);
+                return;
+            }
 
             if (miniLoaded < want && miniLoaded < miniTotal) {
 
@@ -107058,13 +107092,19 @@
                 return;
             }
 
+            // Scrolled by hand meanwhile, left where it was scrolled to
+            if (miniKeepAt >= 0) {
+
+                miniQuietUntil = Date.now() + 400;
+                box.scrollTop = keep;
+            }
+
             miniKeepAt = -1;
-            miniQuietUntil = Date.now() + 400;
-            box.scrollTop = keep;
         };
 
         $("miniRows").dataset.seeking = "";
         loadMini(true, more, Math.min(200, want));
+        token = miniToken;
     }
 
     function refreshList() {
@@ -114862,7 +114902,7 @@
             let place = typeof data.offset === "number" ? data.offset : miniLoaded;
 
             // Read again to keep the place: the old rows go only now
-            if (miniKeepAt >= 0 && miniLoaded === 0) {
+            if (reset) {
                 clearMiniRows();
             }
 
@@ -114908,10 +114948,13 @@
             // Read again to keep the place, put back there, never sent on
             // to the playing song, which left a song just put in the queue
             // and the songs around it out of sight
-            if (miniKeepAt >= 0) {
+            if (done) {
 
-                miniQuietUntil = Date.now() + 400;
-                $("miniRows").scrollTop = miniKeepAt;
+                if (miniKeepAt >= 0) {
+
+                    miniQuietUntil = Date.now() + 400;
+                    $("miniRows").scrollTop = miniKeepAt;
+                }
             } else if (reset && stayTop) {
 
                 miniFollow = false;
@@ -115131,8 +115174,12 @@
     // More songs as the end comes near, and the two buttons follow the
     // scrolling
 
+    // Scrolled by hand while read again to keep its place, it is no longer
+    // put back there
     const miniByHand = function () {
+
         miniHandAt = Date.now();
+        miniKeepAt = -1;
     };
 
     for (const name of ["wheel", "touchmove", "touchend"]) {
@@ -115427,8 +115474,12 @@
     // list stop following it
     let listHandAt = 0;
 
+    // Scrolled by hand while read again to keep its place, it is no longer
+    // put back there
     const listByHand = function () {
+
         listHandAt = Date.now();
+        listKeepAt = -1;
     };
 
     for (const name of ["wheel", "touchmove", "touchend"]) {
