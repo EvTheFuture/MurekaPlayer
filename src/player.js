@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.412";
+    const VERSION = "2.0.1.413";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -85458,6 +85458,19 @@
         color: #5fd38d;
     }
 
+    /* Offline, colored by what is cut off: red for the Android device's
+       internet as in the app, amber for this browser cut off from the
+       Android device, violet for this browser's own internet */
+    #netBadge.lost {
+        border-color: rgba(255, 183, 77, 0.55);
+        color: #ffb74d;
+    }
+
+    #netBadge.browserNet {
+        border-color: rgba(179, 157, 219, 0.6);
+        color: #b39ddb;
+    }
+
     #netBadge.fading {
         opacity: 0;
         transition: opacity 1.5s ease;
@@ -104173,11 +104186,11 @@
         let bad = null;
 
         if (!online && phoneSeen) {
-            bad = { text: "Offline", title: "This browser cannot reach the Android device" };
+            bad = { text: "Offline", kind: "lost", title: "This browser cannot reach the Android device" };
         } else if (s && s.offline === true) {
-            bad = { text: "Offline", title: "The Android device has no internet, only songs stored on it play" };
+            bad = { text: "Offline", kind: "", title: "The Android device has no internet, only songs stored on it play" };
         } else if (browserNet === false) {
-            bad = { text: "Offline", title: "This browser cannot reach the internet, only songs stored on the Android device play here" };
+            bad = { text: "Offline", kind: "browserNet", title: "This browser cannot reach the internet, only songs stored on the Android device play here" };
         }
 
         if (!s && !bad) {
@@ -104203,7 +104216,13 @@
             netBadgeState = "offline";
             el.textContent = bad.text;
             el.title = bad.title;
-            el.classList.remove("online", "fading");
+            el.setAttribute("aria-label", bad.title);
+            el.classList.remove("online", "fading", "lost", "browserNet");
+
+            if (bad.kind) {
+                el.classList.add(bad.kind);
+            }
+
             el.style.display = "inline-block";
             return;
         }
@@ -104235,8 +104254,9 @@
 
         el.textContent = "Online";
         el.title = "The Android device and this browser are connected to the internet";
+        el.setAttribute("aria-label", el.title);
         el.classList.add("online");
-        el.classList.remove("fading");
+        el.classList.remove("fading", "lost", "browserNet");
         el.style.display = "inline-block";
     }
 
