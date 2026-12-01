@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.409";
+    const VERSION = "2.0.1.410";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -102685,22 +102685,24 @@
         }
 
         const shown = badges.parentNode === box && getComputedStyle(badges).display !== "none";
+        const wasBelow = box.classList.contains("statusBelow");
+
+        // Measured each time from the same start, the buttons at full size
+        // and the status beside the badges, so the answer depends on the
+        // room alone and not on the last answer. The gap between the badges
+        // and the status is smaller with the status under them; read from
+        // there it called for side by side, which called for under again,
+        // and the row flickered between the two
+        bar.classList.remove("compact");
+        box.classList.remove("statusBelow");
+
         const badgesWide = shown ? badges.getBoundingClientRect().width : 0;
 
         // The buttons narrower only when the badges would not fit between
-        // them otherwise. Measured at full size each time, so it does not
-        // flip back and forth
-        const wasCompact = bar.classList.contains("compact");
-
-        bar.classList.remove("compact");
-
+        // them otherwise
         const compact = box.clientWidth < badgesWide;
 
         bar.classList.toggle("compact", compact);
-
-        if (compact !== wasCompact) {
-            box.classList.remove("statusBelow");
-        }
 
         let used = 0;
 
@@ -102710,9 +102712,9 @@
 
         const below = box.clientWidth - used < STATUS_MIN_PX;
 
-        if (box.classList.contains("statusBelow") !== below) {
+        box.classList.toggle("statusBelow", below);
 
-            box.classList.toggle("statusBelow", below);
+        if (below !== wasBelow) {
             statusLine.check();
         }
     }
