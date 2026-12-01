@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.410";
+    const VERSION = "2.0.1.411";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -8002,6 +8002,16 @@
         }
 
         const first = songs[0];
+
+        // The queue is made from the open playlist, so a set whose first
+        // song is not in it played the playlist from its start instead. The
+        // set asked for wins: the playlist is left, the library plays
+        if (!passesPlaylist(first)) {
+
+            dbgLog("Song", "the set " + set.name + " starts outside the playlist " + activePlaylist.name + ", the playlist is left");
+            showToast("Left the playlist " + activePlaylist.name + " to play the set " + set.name, true);
+            clearPlaylist();
+        }
 
         switchSong("tap", function () {
 
