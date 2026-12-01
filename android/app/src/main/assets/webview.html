@@ -6065,6 +6065,25 @@
         resize: none;
     }
 
+    /* The signing request for an authority, its own part of the https box */
+    .tlsRequest {
+        padding: 10px 0;
+        border-top: 1px solid var(--line);
+        border-bottom: 1px solid var(--line);
+    }
+
+    .tlsRow {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .tlsRow > .mp-ui-btn {
+        flex: 1 1 8em;
+        width: auto;
+        margin: 0;
+    }
+
     /* What the measuring does now, a sentence rather than a number */
     .dualDelayNow.dualCalStatus {
         font-size: 1.05em;
@@ -11091,6 +11110,7 @@
         const pass = document.createElement("input");
         const current = document.createElement("input");
         const foot = document.createElement("div");
+        const le = document.createElement("div");
         const files = { cert: null, key: null, p12: null };
         const ipName = /^[0-9.]+$|:/.test(location.hostname);
         let info = null;
@@ -11131,6 +11151,7 @@
         foot.className = "mp-ui-ch-col";
         col.appendChild(status);
         col.appendChild(told);
+        col.appendChild(le);
         col.appendChild(cmd);
         col.appendChild(picks);
         col.appendChild(pass);
@@ -11237,9 +11258,15 @@
                 body = Promise.all([read(files.cert, false), read(files.key, false)]).then(function (t) {
                     return { cert: t[0], key: t[1] };
                 });
+            } else if (files.cert) {
+
+                // Alone, for the Android device's own key, signed from its request
+                body = read(files.cert, false).then(function (t) {
+                    return { cert: t, key: "" };
+                });
             } else {
 
-                said("Pick the certificate and its private key, or a PKCS #12 file");
+                said("Pick the certificate, alone when signed from the request above, else with its private key, or a PKCS #12 file");
                 return;
             }
 
@@ -11253,8 +11280,161 @@
             });
         };
 
+        // A field for a line of text, the page's own keys left alone in it
+        const field = function (value, hint) {
+
+            const f = document.createElement("input");
+
+            f.type = "text";
+            f.className = "tlsField";
+            f.value = value;
+            f.placeholder = hint;
+            f.autocomplete = "off";
+            f.spellcheck = false;
+            f.addEventListener("keydown", function (ev) {
+                ev.stopPropagation();
+            });
+
+            return f;
+        };
+
+        const line = function (text, cls) {
+
+            const d = document.createElement("div");
+
+            d.className = cls || "dualDelayTold";
+            d.textContent = text;
+            le.appendChild(d);
+
+            return d;
+        };
+
+        const failed = function (e) {
+            said(e && e.message ? e.message : String(e));
+        };
+
+        // Signed by an authority: the Android device's own key and a signing
+        // request for the names given, the request to copy or download, and
+        // the address the signed certificate is fetched from
+        const paintRequest = function () {
+
+            const ipHere = ipName || location.hostname === "localhost";
+            const names = field(info && info.csrNames ? info.csrNames.split(",").join(", ") : (ipHere ? "" : location.hostname),
+                "player.example.com, other names");
+            const url = field(info && info.fetchUrl ? info.fetchUrl : "", "https://example.com/mureka-player/fullchain.pem");
+            const row = document.createElement("div");
+            const have = !!(info && info.csr);
+
+            le.textContent = "";
+            le.className = "mp-ui-ch-col tlsRequest";
+            line("Signed by Let's Encrypt or another authority", "dualDelayNow");
+            line("The Android device makes a key of its own, which never leaves it, and a signing request for the names"
+                + " below. Have the request signed, with certbot certonly --csr say, then bring in the certificate alone, or"
+                + " put fullchain.pem where the Android device can fetch it: it looks once a day and takes a newer one by"
+                + " itself, once it is for its key, signed by an authority Android trusts and valid.");
+            le.appendChild(names);
+            row.className = "tlsRow";
+            row.appendChild(uiBtn(have ? "Make the request again" : "Make the key and the request", function () {
+
+                said("Making the request");
+                post({ csr: names.value }).then(function (j) {
+
+                    info = j;
+                    said("The request is made, copy or download it");
+                    paint();
+                }, failed);
+            }, have));
+
+            if (have) {
+
+                row.appendChild(uiBtn("Copy", function () {
+                    said(copyText(info.csr) ? "The request is copied" : "Could not copy, select the request and copy it");
+                }, true));
+                row.appendChild(uiBtn("Download", function () {
+
+                    const a = document.createElement("a");
+
+                    a.href = URL.createObjectURL(new Blob([info.csr], { type: "application/pkcs10" }));
+                    a.download = "mureka-player.csr";
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(function () {
+                        URL.revokeObjectURL(a.href);
+                    }, 10000);
+                }, true));
+                row.appendChild(uiBtn("New key", function () {
+
+                    askConfirm("Make a new key and a new request? A certificate signed for the old key can then only be"
+                        + " brought in with its private key, so the new request has to be signed.", "New key", true, function () {
+
+                        post({ csr: names.value, newKey: true }).then(function (j) {
+
+                            info = j;
+                            said("A new key and request are made");
+                            paint();
+                        }, failed);
+                    });
+                }, true));
+                row.lastChild.classList.add("danger");
+            }
+
+            le.appendChild(row);
+
+            if (have) {
+
+                const csr = document.createElement("textarea");
+                const how = document.createElement("textarea");
+
+                csr.className = "tlsCmd";
+                csr.readOnly = true;
+                csr.rows = 5;
+                csr.value = info.csr;
+                how.className = "tlsCmd";
+                how.readOnly = true;
+                how.rows = 2;
+                how.value = "certbot certonly --csr mureka-player.csr --cert-path cert.pem --chain-path chain.pem"
+                    + " --fullchain-path fullchain.pem";
+
+                for (const t of [csr, how]) {
+                    t.addEventListener("focus", function () {
+                        t.select();
+                    });
+                }
+
+                le.appendChild(csr);
+                line("With the challenge you use for these names. certbot renew leaves a certificate made this way, so run"
+                    + " it again, from cron say, every month or two.");
+                le.appendChild(how);
+            }
+
+            line("Where the signed certificate is fetched from, the whole chain, no secret:");
+            le.appendChild(url);
+
+            const fetchRow = document.createElement("div");
+
+            fetchRow.className = "tlsRow";
+            fetchRow.appendChild(uiBtn(info && info.fetchUrl && url.value === info.fetchUrl ? "Fetch now" : "Keep and fetch now",
+                function () {
+
+                    said("Fetching the certificate");
+                    post({ fetchUrl: url.value }).then(function (j) {
+
+                        info = j;
+                        said(j.fetchSays ? "Fetched: " + j.fetchSays.replace(/^[^,]*, /, "") : (url.value ? "" : "No address, nothing fetched"));
+                        paint();
+                    }, failed);
+                }, true));
+            le.appendChild(fetchRow);
+
+            if (info && info.fetchSays) {
+                line("Last fetched " + info.fetchSays);
+            }
+        };
+
         const paint = function () {
 
+            paintRequest();
             told.textContent = info && info.on
                 ? "Kept: " + (info.names && info.names.length ? info.names.join(", ") : info.subject) + ", until " + info.until
                     + ". SHA-256 " + info.sha256

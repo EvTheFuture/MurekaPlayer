@@ -40,15 +40,20 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.Key;
 import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.PrivateKey;
+import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.security.Signature;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
+import java.security.spec.ECGenParameterSpec;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.X509EncodedKeySpec;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -62,19 +67,51 @@ import java.util.regex.Pattern;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLServerSocketFactory;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
+import javax.net.ssl.X509TrustManager;
+
+import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers;
+import org.bouncycastle.asn1.x500.X500Name;
+import org.bouncycastle.asn1.x509.Extension;
+import org.bouncycastle.asn1.x509.ExtensionsGenerator;
+import org.bouncycastle.asn1.x509.GeneralName;
+import org.bouncycastle.asn1.x509.GeneralNames;
+import org.bouncycastle.operator.OperatorCreationException;
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
+import org.bouncycastle.pkcs.PKCS10CertificationRequest;
+import org.bouncycastle.pkcs.jcajce.JcaPKCS10CertificationRequestBuilder;
 
 // The web view's own certificate and key, for serving it over https too, so
 // a browser allows what it only allows on a secure page, the microphone
 // first of all, and remembers that it did. Brought in from a browser as
 // PEM, a certificate or a chain and its private key, or as a PKCS #12 file
 // with its password. Kept in the app's own files as PKCS #12 under a
-// password of its own, made at random and kept in the app's settings
+// password of its own, made at random and kept in the app's settings.
+//
+// Or signed by an authority such as Let's Encrypt: the phone makes a key of
+// its own once, an EC P-256 one, kept in the app's private files and never
+// leaving the phone, and a certificate signing request for the names asked
+// for. The request goes to the authority, by certbot certonly --csr say,
+// and the certificate that comes back is brought in alone, or fetched from
+// an address now and then, see TlsFetch
 final class TlsKeys {
 
     private static final String FILE = "webview-tls.p12";
     private static final String PREFS = "webview_tls";
     private static final String PASS = "pass";
     private static final String ALIAS = "webview";
+
+    // The key the signing request is made with, PKCS #8, its public half and
+    // the request and its names in the settings
+    private static final String REQ_FILE = "webview-tls-request.pk8";
+    private static final String REQ_PUBLIC = "requestPublic";
+    private static final String REQ_CSR = "requestCsr";
+    private static final String REQ_NAMES = "requestNames";
+
+    // A name the request may be for: a host name, a wildcard first
+    private static final Pattern NAME = Pattern.compile("^(\\*\\.)?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$");
+    private static final int MOST_NAMES = 20;
 
     private TlsKeys() {
     }
@@ -158,7 +195,247 @@ final class TlsKeys {
             throw new GeneralSecurityException("No certificate found, it starts with -----BEGIN CERTIFICATE-----");
         }
 
-        save(c, readKey(keyPem), chain.toArray(new Certificate[0]));
+        Certificate[] certs = chain.toArray(new Certificate[0]);
+
+        // A certificate alone is for the phone's own key, the request's or
+        // the one kept
+        if (keyPem == null || keyPem.trim().isEmpty()) {
+
+            save(c, keyFor(c, certs[0]), certs);
+            return;
+        }
+
+        save(c, readKey(keyPem), certs);
+    }
+
+    // The certificates in PEM text, the first the one for the key
+    static X509Certificate[] readChain(String pem) throws GeneralSecurityException {
+
+        List<X509Certificate> chain = new ArrayList<>();
+        CertificateFactory cf = CertificateFactory.getInstance("X.509");
+        Matcher m = Pattern.compile("-----BEGIN CERTIFICATE-----(.*?)-----END CERTIFICATE-----", Pattern.DOTALL).matcher(pem);
+
+        while (m.find()) {
+            chain.add((X509Certificate) cf.generateCertificate(new ByteArrayInputStream(unbase(m.group(1)))));
+        }
+
+        if (chain.isEmpty()) {
+            throw new GeneralSecurityException("No certificate found, it starts with -----BEGIN CERTIFICATE-----");
+        }
+
+        return chain.toArray(new X509Certificate[0]);
+    }
+
+    // The phone's own key a certificate is for: the request's, else the one
+    // kept. Neither, and the certificate is not for this phone
+    static PrivateKey keyFor(Context c, Certificate cert) throws GeneralSecurityException, IOException {
+
+        PrivateKey req = requestKey(c);
+
+        if (req != null) {
+
+            try {
+
+                matches(req, cert);
+                return req;
+            } catch (GeneralSecurityException e) {
+                // Then perhaps the one kept
+            }
+        }
+
+        if (have(c)) {
+
+            Key kept = load(c).getKey(ALIAS, pass(c));
+
+            if (kept instanceof PrivateKey) {
+
+                matches((PrivateKey) kept, cert);
+                return (PrivateKey) kept;
+            }
+        }
+
+        throw new GeneralSecurityException("The certificate is not for this phone's key: make the signing request here first"
+            + " and have that signed, or bring in the private key with it");
+    }
+
+    // A chain an authority Android trusts has signed, now valid. Told why not
+    static void checkTrusted(X509Certificate[] chain) throws GeneralSecurityException {
+
+        chain[0].checkValidity();
+
+        TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+
+        tmf.init((KeyStore) null);
+
+        for (TrustManager tm : tmf.getTrustManagers()) {
+
+            if (tm instanceof X509TrustManager) {
+
+                try {
+
+                    ((X509TrustManager) tm).checkServerTrusted(chain, "EC".equals(chain[0].getPublicKey().getAlgorithm())
+                        ? "ECDHE_ECDSA" : "ECDHE_RSA");
+                    return;
+                } catch (java.security.cert.CertificateException e) {
+                    throw new GeneralSecurityException("Not signed by an authority Android trusts, or without its"
+                        + " intermediate certificate (use fullchain.pem): " + e.getMessage());
+                }
+            }
+        }
+
+        throw new GeneralSecurityException("Android has no list of trusted authorities");
+    }
+
+    // The certificate kept, null without one
+    static X509Certificate kept(Context c) {
+
+        try {
+
+            if (!have(c)) {
+                return null;
+            }
+
+            Certificate cert = load(c).getCertificate(ALIAS);
+
+            return cert instanceof X509Certificate ? (X509Certificate) cert : null;
+        } catch (GeneralSecurityException | IOException e) {
+            return null;
+        }
+    }
+
+    // The request's key, null before one is made
+    private static PrivateKey requestKey(Context c) throws GeneralSecurityException, IOException {
+
+        File f = new File(c.getFilesDir(), REQ_FILE);
+
+        if (!f.isFile()) {
+            return null;
+        }
+
+        byte[] der = java.nio.file.Files.readAllBytes(f.toPath());
+
+        return KeyFactory.getInstance("EC").generatePrivate(new PKCS8EncodedKeySpec(der));
+    }
+
+    // A certificate signing request for these names, as PEM. The key is made
+    // the first time, or anew when asked; kept otherwise, so the request can
+    // be made again for other names and the certificates signed for it
+    // stay usable. The request and its names are kept to be shown again
+    static String makeRequest(Context c, List<String> asked, boolean newKey) throws GeneralSecurityException, IOException {
+
+        List<String> names = new ArrayList<>();
+
+        for (String n : asked) {
+
+            String name = n.trim().toLowerCase(Locale.ROOT);
+
+            if (name.isEmpty() || names.contains(name)) {
+                continue;
+            }
+
+            if (!NAME.matcher(name).matches()) {
+                throw new GeneralSecurityException("Not a host name: " + n.trim());
+            }
+
+            names.add(name);
+        }
+
+        if (names.isEmpty()) {
+            throw new GeneralSecurityException("Give the name or names the certificate is for");
+        }
+
+        if (names.size() > MOST_NAMES) {
+            throw new GeneralSecurityException("At most " + MOST_NAMES + " names");
+        }
+
+        SharedPreferences p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        PrivateKey key = newKey ? null : requestKey(c);
+        PublicKey pub = null;
+
+        if (key != null && p.getString(REQ_PUBLIC, null) != null) {
+            pub = KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(Base64.decode(p.getString(REQ_PUBLIC, ""), Base64.DEFAULT)));
+        }
+
+        if (key == null || pub == null) {
+
+            KeyPairGenerator g = KeyPairGenerator.getInstance("EC");
+
+            g.initialize(new ECGenParameterSpec("secp256r1"), new SecureRandom());
+
+            KeyPair kp = g.generateKeyPair();
+            File f = new File(c.getFilesDir(), REQ_FILE);
+            File tmp = new File(f.getPath() + ".new");
+
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(kp.getPrivate().getEncoded());
+            }
+
+            if (!tmp.renameTo(f)) {
+
+                tmp.delete();
+                throw new IOException("The key could not be kept");
+            }
+
+            key = kp.getPrivate();
+            pub = kp.getPublic();
+            p.edit().putString(REQ_PUBLIC, Base64.encodeToString(pub.getEncoded(), Base64.NO_WRAP)).apply();
+        }
+
+        GeneralName[] alt = new GeneralName[names.size()];
+
+        for (int i = 0; i < alt.length; i++) {
+            alt[i] = new GeneralName(GeneralName.dNSName, names.get(i));
+        }
+
+        String pem;
+
+        try {
+
+            ExtensionsGenerator ext = new ExtensionsGenerator();
+
+            ext.addExtension(Extension.subjectAlternativeName, false, new GeneralNames(alt));
+
+            JcaPKCS10CertificationRequestBuilder b = new JcaPKCS10CertificationRequestBuilder(
+                new X500Name("CN=" + names.get(0)), pub);
+
+            b.addAttribute(PKCSObjectIdentifiers.pkcs_9_at_extensionRequest, ext.generate());
+
+            PKCS10CertificationRequest csr = b.build(new JcaContentSignerBuilder("SHA256withECDSA").build(key));
+
+            pem = pemOf("CERTIFICATE REQUEST", csr.getEncoded());
+        } catch (OperatorCreationException e) {
+            throw new GeneralSecurityException("The request could not be signed: " + e.getMessage());
+        }
+
+        p.edit().putString(REQ_CSR, pem).putString(REQ_NAMES, String.join(",", names)).apply();
+
+        return pem;
+    }
+
+    private static String pemOf(String kind, byte[] der) {
+
+        String b64 = Base64.encodeToString(der, Base64.NO_WRAP);
+        StringBuilder out = new StringBuilder("-----BEGIN " + kind + "-----\n");
+
+        for (int i = 0; i < b64.length(); i += 64) {
+            out.append(b64, i, Math.min(b64.length(), i + 64)).append('\n');
+        }
+
+        return out.append("-----END ").append(kind).append("-----\n").toString();
+    }
+
+    // The request kept and its names, for the browser
+    static String requestPem(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(REQ_CSR, "");
+    }
+
+    static String requestNames(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(REQ_NAMES, "");
+    }
+
+    // Brings in a chain already read, for the phone's own key
+    static void saveChain(Context c, X509Certificate[] chain) throws GeneralSecurityException, IOException {
+        save(c, keyFor(c, chain[0]), chain);
     }
 
     // From a PKCS #12 file and its password: the first key in it and the
@@ -379,6 +656,10 @@ final class TlsKeys {
 
             o.put("on", false);
             o.put("port", port);
+            o.put("csr", requestPem(c));
+            o.put("csrNames", requestNames(c));
+            o.put("fetchUrl", TlsFetch.url(c));
+            o.put("fetchSays", TlsFetch.said(c));
 
             if (!have(c)) {
                 return o;

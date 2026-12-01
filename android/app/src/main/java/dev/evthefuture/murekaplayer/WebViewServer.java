@@ -291,6 +291,9 @@ final class WebViewServer {
         acceptTls.start();
 
         watch.scheduleWithFixedDelay(this::checkCar, 2, 2, TimeUnit.SECONDS);
+
+        // A certificate fetched now and then, see TlsFetch, takes over at once
+        TlsFetch.start(context, this::restartTls);
     }
 
     void stop() {
@@ -298,6 +301,7 @@ final class WebViewServer {
         running = false;
         status = "stopped";
         watch.shutdownNow();
+        TlsFetch.stop();
 
         try {
 
@@ -2620,6 +2624,35 @@ final class WebViewServer {
         try {
 
             JSONObject req = new JSONObject(new String(body, StandardCharsets.UTF_8));
+
+            if (req.has("csr")) {
+
+                // A signing request for these names, with the phone's own key
+                java.util.List<String> names = new java.util.ArrayList<>();
+
+                for (String n : req.optString("csr", "").split("[,\\s]+")) {
+                    names.add(n);
+                }
+
+                TlsKeys.makeRequest(context, names, req.optBoolean("newKey", false));
+                send(out, 200, "application/json", bytes(TlsKeys.info(context, TLS_PORT).toString()));
+                return;
+            }
+
+            if (req.has("fetchUrl") || req.optBoolean("fetchNow", false)) {
+
+                // Where the signed certificate is fetched from, looked for at once
+                if (req.has("fetchUrl")) {
+                    TlsFetch.setUrl(context, req.optString("fetchUrl", ""));
+                }
+
+                if (TlsFetch.fetch(context)) {
+                    restartTls();
+                }
+
+                send(out, 200, "application/json", bytes(TlsKeys.info(context, TLS_PORT).toString()));
+                return;
+            }
 
             if (req.optBoolean("remove", false)) {
                 TlsKeys.remove(context);
