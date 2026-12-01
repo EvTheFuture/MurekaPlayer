@@ -12954,11 +12954,44 @@
         return parts;
     }
 
-    // The saved networks in the order shown: the one joined, those heard
-    // strongest first, then the others by name
+    // The saved networks once each. Android hands a network saved for both
+    // WPA2 and WPA3 over as one per kind of security, with the same id, so
+    // those are made one again, their securities joined: WPA2/WPA3
+    function wifiMerged(list) {
+
+        const byId = {};
+        const out = [];
+
+        for (const n of Array.isArray(list) ? list : []) {
+
+            const seen = byId[n.id];
+
+            if (!seen) {
+
+                byId[n.id] = Object.assign({}, n);
+                out.push(byId[n.id]);
+                continue;
+            }
+
+            if (n.sec && String(seen.sec || "").split("/").indexOf(n.sec) === -1) {
+                seen.sec = seen.sec ? seen.sec + "/" + n.sec : n.sec;
+            }
+
+            if (typeof n.rssi === "number" && !(seen.rssi >= n.rssi)) {
+
+                seen.rssi = n.rssi;
+                seen.freq = n.freq;
+            }
+        }
+
+        return out;
+    }
+
+    // The saved networks in the order shown, each once: the one joined,
+    // those heard strongest first, then the others by name
     function wifiSorted(list, joinedId) {
 
-        return (Array.isArray(list) ? list.slice() : []).sort(function (a, b) {
+        return wifiMerged(list).sort(function (a, b) {
 
             const ja = a.id === joinedId ? 1 : 0;
             const jb = b.id === joinedId ? 1 : 0;

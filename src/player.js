@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.406";
+    const VERSION = "2.0.1.407";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -15930,11 +15930,44 @@
         return parts;
     }
 
-    // The saved networks in the order shown: the one joined, those heard
-    // strongest first, then the others by name
+    // The saved networks once each. Android hands a network saved for both
+    // WPA2 and WPA3 over as one per kind of security, with the same id, so
+    // those are made one again, their securities joined: WPA2/WPA3
+    function wifiMerged(list) {
+
+        const byId = {};
+        const out = [];
+
+        for (const n of Array.isArray(list) ? list : []) {
+
+            const seen = byId[n.id];
+
+            if (!seen) {
+
+                byId[n.id] = Object.assign({}, n);
+                out.push(byId[n.id]);
+                continue;
+            }
+
+            if (n.sec && String(seen.sec || "").split("/").indexOf(n.sec) === -1) {
+                seen.sec = seen.sec ? seen.sec + "/" + n.sec : n.sec;
+            }
+
+            if (typeof n.rssi === "number" && !(seen.rssi >= n.rssi)) {
+
+                seen.rssi = n.rssi;
+                seen.freq = n.freq;
+            }
+        }
+
+        return out;
+    }
+
+    // The saved networks in the order shown, each once: the one joined,
+    // those heard strongest first, then the others by name
     function wifiSorted(list, joinedId) {
 
-        return (Array.isArray(list) ? list.slice() : []).sort(function (a, b) {
+        return wifiMerged(list).sort(function (a, b) {
 
             const ja = a.id === joinedId ? 1 : 0;
             const jb = b.id === joinedId ? 1 : 0;
@@ -45224,7 +45257,7 @@
         // How the saved networks and the scan were read, each time the panel
         // opens or scans, and what the helper said when it was not that
         if (scan === true) {
-            dbgLog("Wi-Fi", ok ? "the panel read " + list.saved.length + " saved networks, " + (Number(list.heard) || 0)
+            dbgLog("Wi-Fi", ok ? "the panel read " + wifiMerged(list.saved).length + " saved networks, " + (Number(list.heard) || 0)
                 + " names heard in the last scan, a new scan " + (list.scanning ? "asked for" : "not started") + ": " + (list.how || "")
                 : "the panel could not read the networks" + (raw ? ", the helper said: " + raw.slice(0, 300) : ""));
         }
@@ -97253,11 +97286,44 @@
         return parts;
     }
 
-    // The saved networks in the order shown: the one joined, those heard
-    // strongest first, then the others by name
+    // The saved networks once each. Android hands a network saved for both
+    // WPA2 and WPA3 over as one per kind of security, with the same id, so
+    // those are made one again, their securities joined: WPA2/WPA3
+    function wifiMerged(list) {
+
+        const byId = {};
+        const out = [];
+
+        for (const n of Array.isArray(list) ? list : []) {
+
+            const seen = byId[n.id];
+
+            if (!seen) {
+
+                byId[n.id] = Object.assign({}, n);
+                out.push(byId[n.id]);
+                continue;
+            }
+
+            if (n.sec && String(seen.sec || "").split("/").indexOf(n.sec) === -1) {
+                seen.sec = seen.sec ? seen.sec + "/" + n.sec : n.sec;
+            }
+
+            if (typeof n.rssi === "number" && !(seen.rssi >= n.rssi)) {
+
+                seen.rssi = n.rssi;
+                seen.freq = n.freq;
+            }
+        }
+
+        return out;
+    }
+
+    // The saved networks in the order shown, each once: the one joined,
+    // those heard strongest first, then the others by name
     function wifiSorted(list, joinedId) {
 
-        return (Array.isArray(list) ? list.slice() : []).sort(function (a, b) {
+        return wifiMerged(list).sort(function (a, b) {
 
             const ja = a.id === joinedId ? 1 : 0;
             const jb = b.id === joinedId ? 1 : 0;
