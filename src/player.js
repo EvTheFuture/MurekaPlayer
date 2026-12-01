@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.405";
+    const VERSION = "2.0.1.406";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -16018,6 +16018,16 @@
         }
 
         return facts;
+    }
+
+    // What the last scan heard, a line for the Wi-Fi panel
+    function wifiHeardLine(list) {
+
+        const n = Number(list && list.heard) || 0;
+        const found = n === 0 ? "No networks heard in the last scan" : n === 1 ? "1 network heard in the last scan"
+            : n + " networks heard in the last scan";
+
+        return found + (list && list.scanning ? ", a new scan is on its way." : ".");
     }
     // END SHARED misc
 
@@ -45196,20 +45206,34 @@
     function hostWifi(scan) {
 
         let list = null;
+        let raw = "";
 
         if (isApkHost() && typeof window.MurekaHost.wifiNetworks === "function") {
 
+            raw = String(window.MurekaHost.wifiNetworks(scan === true ? "1" : "0") || "");
+
             try {
-                list = JSON.parse(window.MurekaHost.wifiNetworks(scan === true ? "1" : "0") || "null");
+                list = JSON.parse(raw || "null");
             } catch (e) {
                 list = null;
             }
         }
 
+        const ok = list && Array.isArray(list.saved);
+
+        // How the saved networks and the scan were read, each time the panel
+        // opens or scans, and what the helper said when it was not that
+        if (scan === true) {
+            dbgLog("Wi-Fi", ok ? "the panel read " + list.saved.length + " saved networks, " + (Number(list.heard) || 0)
+                + " names heard in the last scan, a new scan " + (list.scanning ? "asked for" : "not started") + ": " + (list.how || "")
+                : "the panel could not read the networks" + (raw ? ", the helper said: " + raw.slice(0, 300) : ""));
+        }
+
         return {
             now: isApkHost() && typeof window.MurekaHost.wifiState === "function" ? wifiBadgeState(true) : null,
             helper: isApkHost() && typeof window.MurekaHost.hotspotStatus === "function" ? hotspotHelperState() : null,
-            list: list && Array.isArray(list.saved) ? list : null
+            list: ok ? list : null,
+            error: !ok && raw ? raw.slice(0, 300) : ""
         };
     }
 
@@ -79589,7 +79613,10 @@
                 lines.push("No networks are saved in Android.");
             }
 
+            lines.push(wifiHeardLine(w.list));
             options.push({ label: "Scan again", ring: true, fn: openWifiHere });
+        } else if (w.error) {
+            lines.push("The hotspot helper could not read the networks: " + w.error);
         } else {
 
             lines.push(w.helper === "old"
@@ -92194,6 +92221,7 @@
        veil, or is added here, rather than a look of its own */
     .veil,
     .trimCover,
+    #songMenu,
     #plPop,
     #btPop,
     #crPop,
@@ -97313,6 +97341,16 @@
         }
 
         return facts;
+    }
+
+    // What the last scan heard, a line for the Wi-Fi panel
+    function wifiHeardLine(list) {
+
+        const n = Number(list && list.heard) || 0;
+        const found = n === 0 ? "No networks heard in the last scan" : n === 1 ? "1 network heard in the last scan"
+            : n + " networks heard in the last scan";
+
+        return found + (list && list.scanning ? ", a new scan is on its way." : ".");
     }
     // END SHARED misc
 
@@ -103349,7 +103387,11 @@
                 + " does, through the hotspot helper.",
             warn: warn,
             extra: box,
-            buttons: [{ label: "Scan again", icon: "refresh", kind: "", fn: function () { wifiRead(true); } }]
+            buttons: [{ label: "Scan again", icon: "refresh", kind: "", fn: function () {
+
+                toast("Scanning for networks", "note");
+                wifiRead(true);
+            } }]
         });
         wifiPanel = { box: box, timer: 0 };
         wifiRead(true);
@@ -103432,13 +103474,13 @@
             const start = document.createElement("button");
 
             p.className = "swNote bad";
-            p.textContent = w.helper === "old"
+            p.textContent = w.error ? "The hotspot helper could not read the networks: " + w.error : w.helper === "old"
                 ? "The hotspot helper runs from an earlier version of the app, start it again to see the saved networks."
                 : w.helper === "starting" ? "The hotspot helper is starting."
                 : "The hotspot helper is not running, so the saved networks cannot be read or joined.";
             box.appendChild(p);
 
-            if (w.helper !== "starting") {
+            if (w.helper !== "starting" && !w.error) {
 
                 start.type = "button";
                 start.className = "swBtn go";
@@ -103499,6 +103541,13 @@
         }
 
         box.appendChild(nets);
+
+        // What the last scan heard, so a new scan shows it did something
+        const heard = document.createElement("p");
+
+        heard.className = "swAbout";
+        heard.textContent = wifiHeardLine(w.list);
+        box.appendChild(heard);
     }
 
     // Android's level of 0 to 4 for a strength heard in a scan, near enough

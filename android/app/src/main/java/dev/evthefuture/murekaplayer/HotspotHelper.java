@@ -40,12 +40,15 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
@@ -1112,52 +1115,232 @@ public final class HotspotHelper {
         return c.wepKeys != null && c.wepKeys[0] != null ? "WEP" : "Open";
     }
 
+    // A shell command's output, for what the Wi-Fi manager will not give
+    // the shell. Waited for a few seconds at most
+    private static List<String> run(String... cmd) throws Exception {
+
+        Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        List<String> lines = new ArrayList<String>();
+        BufferedReader in = new BufferedReader(new InputStreamReader(p.getInputStream(), "UTF-8"));
+
+        try {
+
+            String line;
+
+            while ((line = in.readLine()) != null && lines.size() < 2000) {
+                lines.add(line);
+            }
+        } finally {
+
+            in.close();
+            p.waitFor(5, TimeUnit.SECONDS);
+            p.destroy();
+        }
+
+        return lines;
+    }
+
+    // The saved networks as Wi-Fi's own shell command lists them, for when
+    // the Wi-Fi manager gives none: "id  name  security" under a header,
+    // the name padded to 32 places
+    private static JSONArray savedFromShell() throws Exception {
+
+        JSONArray out = new JSONArray();
+
+        for (String line : run("cmd", "wifi", "list-networks")) {
+
+            if (!line.matches("^\\s*\\d+\\s.*")) {
+                continue;
+            }
+
+            String t = line.trim();
+            int gap = t.indexOf(' ');
+            String rest = t.substring(gap + 1);
+            String name;
+            String sec = "";
+
+            // The name sits in a column of 32, the security after it
+            if (rest.length() > 33 && rest.charAt(32) == ' ') {
+
+                name = rest.substring(0, 32).trim();
+                sec = rest.substring(33).trim();
+            } else {
+
+                String r = rest.trim();
+                int last = r.lastIndexOf(' ');
+
+                name = last > 0 ? r.substring(0, last).trim() : r;
+                sec = last > 0 ? r.substring(last + 1).trim() : "";
+            }
+
+            JSONObject one = new JSONObject();
+
+            one.put("id", Integer.parseInt(t.substring(0, gap)));
+            one.put("ssid", bareSsid(name));
+            one.put("sec", shellSecurity(sec));
+            out.put(one);
+        }
+
+        return out;
+    }
+
+    // The shell command's security words in the panel's words
+    private static String shellSecurity(String sec) {
+
+        String s = sec.toLowerCase();
+
+        if (s.contains("suite-b") || s.contains("suite_b")) {
+            return "WPA3 Enterprise";
+        }
+
+        if (s.contains("sae") || s.contains("wpa3")) {
+            return "WPA3";
+        }
+
+        if (s.contains("eap")) {
+            return "Enterprise";
+        }
+
+        if (s.contains("psk") || s.contains("wpa2")) {
+            return "WPA2";
+        }
+
+        if (s.contains("owe")) {
+            return "Enhanced open";
+        }
+
+        if (s.contains("wep")) {
+            return "WEP";
+        }
+
+        return s.contains("open") || s.isEmpty() ? "Open" : sec;
+    }
+
+    // What the last scan heard as Wi-Fi's own shell command lists it, for
+    // when the Wi-Fi manager gives nothing: BSSID, frequency, RSSI, age,
+    // then the name and the flags in brackets
+    private static void heardFromShell(JSONObject heard) throws Exception {
+
+        for (String line : run("cmd", "wifi", "list-scan-results")) {
+
+            String t = line.trim();
+            String[] f = t.split("\\s+", 5);
+
+            if (f.length < 5 || !f[0].matches("([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}")) {
+                continue;
+            }
+
+            String rest = f[4];
+            int flags = rest.indexOf("[");
+            String name = (flags >= 0 ? rest.substring(0, flags) : rest).trim();
+            int freq;
+            int rssi;
+
+            try {
+
+                freq = Integer.parseInt(f[1]);
+                rssi = Integer.parseInt(f[2]);
+            } catch (NumberFormatException e) {
+                continue;
+            }
+
+            noteHeard(heard, name, rssi, freq);
+        }
+    }
+
+    // The strongest place each name is heard at
+    private static void noteHeard(JSONObject heard, String name, int rssi, int freq) throws Exception {
+
+        if (name == null || name.isEmpty()) {
+            return;
+        }
+
+        JSONObject best = heard.optJSONObject(name);
+
+        if (best == null || best.optInt("rssi", -200) < rssi) {
+
+            JSONObject one = new JSONObject();
+
+            one.put("rssi", rssi);
+            one.put("freq", freq);
+            heard.put(name, one);
+        }
+    }
+
     // The Wi-Fi joined and every saved network, the strongest place each is
     // heard at in the last scan, as one line of JSON. With scan a new scan
-    // is asked for first; what it finds comes in the next answer
+    // is asked for first; what it finds comes in the next answer. The saved
+    // networks are asked for the plain way first, which answers the shell
+    // with all of them, then the privileged way, then from Wi-Fi's shell
+    // command; how says which gave them, for the debug log
     private static String wifiList(boolean scan) throws Exception {
 
         WifiManager wm = wifiManager();
         JSONObject out = new JSONObject();
+        StringBuilder how = new StringBuilder();
         boolean on = wm.isWifiEnabled();
 
         out.put("on", on);
 
         if (scan && on) {
 
+            boolean asked;
+
             try {
-                out.put("scanning", wm.startScan());
+                asked = wm.startScan();
             } catch (Throwable t) {
-                out.put("scanning", false);
+
+                asked = false;
+                how.append("scan refused (").append(t.getCause() != null ? t.getCause() : t).append("); ");
             }
+
+            if (!asked) {
+
+                try {
+
+                    run("cmd", "wifi", "start-scan");
+                    asked = true;
+                    how.append("scan through the shell command; ");
+                } catch (Throwable t) {
+                    how.append("no scan through the shell command either; ");
+                }
+            }
+
+            out.put("scanning", asked);
         }
 
         // The strongest place each name is heard at
         JSONObject heard = new JSONObject();
-        List<ScanResult> scans = on ? wm.getScanResults() : null;
 
-        if (scans != null) {
+        if (on) {
 
-            for (ScanResult r : scans) {
+            try {
 
-                String name = r.SSID == null ? "" : r.SSID;
+                List<ScanResult> scans = wm.getScanResults();
 
-                if (name.isEmpty()) {
-                    continue;
+                if (scans != null) {
+
+                    for (ScanResult r : scans) {
+                        noteHeard(heard, r.SSID, r.level, r.frequency);
+                    }
                 }
+            } catch (Throwable t) {
+                how.append("scan results refused (").append(t.getCause() != null ? t.getCause() : t).append("); ");
+            }
 
-                JSONObject best = heard.optJSONObject(name);
+            if (heard.length() == 0) {
 
-                if (best == null || best.optInt("rssi", -200) < r.level) {
+                try {
 
-                    JSONObject one = new JSONObject();
-
-                    one.put("rssi", r.level);
-                    one.put("freq", r.frequency);
-                    heard.put(name, one);
+                    heardFromShell(heard);
+                    how.append("scan results through the shell command; ");
+                } catch (Throwable t) {
+                    how.append("no scan results through the shell command; ");
                 }
             }
         }
+
+        out.put("heard", heard.length());
 
         WifiInfo info = on ? wm.getConnectionInfo() : null;
         int joined = info != null ? info.getNetworkId() : -1;
@@ -1186,11 +1369,32 @@ public final class HotspotHelper {
         }
 
         JSONArray saved = new JSONArray();
-        Object list = WifiManager.class.getMethod("getPrivilegedConfiguredNetworks").invoke(wm);
+        List<?> list = null;
 
-        if (list instanceof List) {
+        try {
 
-            for (Object o : (List<?>) list) {
+            list = wm.getConfiguredNetworks();
+            how.append("saved: ").append(list == null ? 0 : list.size()).append(" the plain way");
+        } catch (Throwable t) {
+            how.append("saved: refused the plain way (").append(t.getCause() != null ? t.getCause() : t).append(")");
+        }
+
+        if (list == null || list.isEmpty()) {
+
+            try {
+
+                Object priv = WifiManager.class.getMethod("getPrivilegedConfiguredNetworks").invoke(wm);
+
+                list = priv instanceof List ? (List<?>) priv : null;
+                how.append(", ").append(list == null ? 0 : list.size()).append(" the privileged way");
+            } catch (Throwable t) {
+                how.append(", refused the privileged way (").append(t.getCause() != null ? t.getCause() : t).append(")");
+            }
+        }
+
+        if (list != null) {
+
+            for (Object o : list) {
 
                 if (!(o instanceof WifiConfiguration)) {
                     continue;
@@ -1198,25 +1402,41 @@ public final class HotspotHelper {
 
                 WifiConfiguration c = (WifiConfiguration) o;
                 JSONObject one = new JSONObject();
-                String name = bareSsid(c.SSID);
-                JSONObject where = heard.optJSONObject(name);
 
                 one.put("id", c.networkId);
-                one.put("ssid", name);
+                one.put("ssid", bareSsid(c.SSID));
                 one.put("sec", security(c));
                 one.put("hidden", c.hiddenSSID);
-
-                if (where != null) {
-
-                    one.put("rssi", where.optInt("rssi"));
-                    one.put("freq", where.optInt("freq"));
-                }
-
                 saved.put(one);
             }
         }
 
+        if (saved.length() == 0) {
+
+            try {
+
+                saved = savedFromShell();
+                how.append(", ").append(saved.length()).append(" through the shell command");
+            } catch (Throwable t) {
+                how.append(", none through the shell command (").append(t).append(")");
+            }
+        }
+
+        // Where each is heard
+        for (int i = 0; i < saved.length(); i++) {
+
+            JSONObject one = saved.getJSONObject(i);
+            JSONObject where = heard.optJSONObject(one.optString("ssid"));
+
+            if (where != null) {
+
+                one.put("rssi", where.optInt("rssi"));
+                one.put("freq", where.optInt("freq"));
+            }
+        }
+
         out.put("saved", saved);
+        out.put("how", how.toString());
 
         return out.toString();
     }

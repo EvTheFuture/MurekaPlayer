@@ -809,3 +809,13 @@
 
         return facts;
     }
+
+    // What the last scan heard, a line for the Wi-Fi panel
+    function wifiHeardLine(list) {
+
+        const n = Number(list && list.heard) || 0;
+        const found = n === 0 ? "No networks heard in the last scan" : n === 1 ? "1 network heard in the last scan"
+            : n + " networks heard in the last scan";
+
+        return found + (list && list.scanning ? ", a new scan is on its way." : ".");
+    }
