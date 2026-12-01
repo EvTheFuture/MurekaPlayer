@@ -852,3 +852,83 @@
 
         return found + (list && list.scanning ? ", a new scan is on its way." : ".");
     }
+
+    // The channel a frequency in MHz is on, 0 when not known
+    function wifiChannel(freq) {
+
+        const f = Number(freq) || 0;
+
+        if (f === 2484) {
+            return 14;
+        }
+
+        if (f >= 2412 && f < 2500) {
+            return Math.round((f - 2407) / 5);
+        }
+
+        if (f >= 5925 && f < 7200) {
+            return Math.round((f - 5950) / 5);
+        }
+
+        return f >= 4900 && f < 5925 ? Math.round((f - 5000) / 5) : 0;
+    }
+
+    // A network's access points heard in the last scan, strongest first
+    function wifiAps(n) {
+
+        return (Array.isArray(n && n.aps) ? n.aps.slice() : []).sort(function (a, b) {
+            return (b.rssi || -200) - (a.rssi || -200);
+        });
+    }
+
+    // One access point in a line: joined, how strong, the band and channel,
+    // its width, its standard and how long ago it was heard
+    function wifiApLine(ap, joinedBssid) {
+
+        const parts = [];
+        const band = wifiBand(ap.freq);
+        const ch = wifiChannel(ap.freq);
+
+        if (joinedBssid && ap.bssid === String(joinedBssid).toLowerCase()) {
+            parts.push("Joined");
+        }
+
+        if (typeof ap.rssi === "number") {
+            parts.push(wifiStrength(ap.rssi) + ", " + ap.rssi + " dBm");
+        }
+
+        if (band) {
+            parts.push(band + (ch ? " channel " + ch : ""));
+        }
+
+        if (ap.width) {
+            parts.push(ap.width + " MHz wide");
+        }
+
+        if (wifiStandardName(ap.standard)) {
+            parts.push(wifiStandardName(ap.standard));
+        }
+
+        if (typeof ap.age === "number") {
+            parts.push(ap.age < 2 ? "heard just now" : "heard " + ap.age + " s ago");
+        }
+
+        return parts.join(", ");
+    }
+
+    // The question before joining another saved network
+    function wifiSwitchText(fromName, toName) {
+
+        return (fromName ? "The Android device is joined to " + fromName + ". Switch from " + fromName + " to " + toName + "?"
+            : "Join " + toName + "?") + " Android drops the network it is on and joins " + toName
+            + ", as choosing it in its Wi-Fi settings does.";
+    }
+
+    // Said for a network without access points listed: not heard, or heard
+    // by a hotspot helper from before they were listed
+    function wifiNoApsText(n) {
+
+        return typeof n.rssi === "number"
+            ? "Heard in the last scan. Its access points are listed once the hotspot helper is started again."
+            : "Not heard in the last scan.";
+    }

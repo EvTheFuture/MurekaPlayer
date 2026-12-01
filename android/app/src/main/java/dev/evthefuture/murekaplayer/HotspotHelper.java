@@ -39,6 +39,7 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
+import android.os.SystemClock;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -1233,38 +1234,78 @@ public final class HotspotHelper {
             String rest = f[4];
             int flags = rest.indexOf("[");
             String name = (flags >= 0 ? rest.substring(0, flags) : rest).trim();
-            int freq;
-            int rssi;
+            JSONObject ap = new JSONObject();
 
             try {
 
-                freq = Integer.parseInt(f[1]);
-                rssi = Integer.parseInt(f[2]);
+                ap.put("bssid", f[0].toLowerCase());
+                ap.put("freq", Integer.parseInt(f[1]));
+                ap.put("rssi", Integer.parseInt(f[2]));
+                ap.put("age", Math.round(Double.parseDouble(f[3])));
             } catch (NumberFormatException e) {
-                continue;
+
+                if (!ap.has("rssi")) {
+                    continue;
+                }
             }
 
-            noteHeard(heard, name, rssi, freq);
+            noteHeard(heard, name, ap);
         }
     }
 
-    // The strongest place each name is heard at
-    private static void noteHeard(JSONObject heard, String name, int rssi, int freq) throws Exception {
+    // Each access point heard with a name, and the strongest place the name
+    // is heard at
+    private static void noteHeard(JSONObject heard, String name, JSONObject ap) throws Exception {
 
         if (name == null || name.isEmpty()) {
             return;
         }
 
         JSONObject best = heard.optJSONObject(name);
+        int rssi = ap.optInt("rssi", -200);
 
-        if (best == null || best.optInt("rssi", -200) < rssi) {
+        if (best == null) {
 
-            JSONObject one = new JSONObject();
-
-            one.put("rssi", rssi);
-            one.put("freq", freq);
-            heard.put(name, one);
+            best = new JSONObject();
+            best.put("rssi", -200);
+            best.put("aps", new JSONArray());
+            heard.put(name, best);
         }
+
+        best.getJSONArray("aps").put(ap);
+
+        if (best.optInt("rssi", -200) < rssi) {
+
+            best.put("rssi", rssi);
+            best.put("freq", ap.optInt("freq"));
+        }
+    }
+
+    // One access point a scan heard: its address, strength, frequency, the
+    // width of its channel in MHz, its Wi-Fi standard and how many seconds
+    // ago it was heard
+    private static JSONObject apOf(ScanResult r) throws Exception {
+
+        JSONObject ap = new JSONObject();
+        int[] widths = new int[] { 20, 40, 80, 160, 160, 320 };
+
+        ap.put("bssid", r.BSSID == null ? "" : r.BSSID.toLowerCase());
+        ap.put("rssi", r.level);
+        ap.put("freq", r.frequency);
+
+        if (r.channelWidth >= 0 && r.channelWidth < widths.length) {
+            ap.put("width", widths[r.channelWidth]);
+        }
+
+        if (Build.VERSION.SDK_INT >= 30) {
+            ap.put("standard", r.getWifiStandard());
+        }
+
+        if (r.timestamp > 0) {
+            ap.put("age", Math.max(0, (SystemClock.elapsedRealtime() * 1000L - r.timestamp) / 1000000L));
+        }
+
+        return ap;
     }
 
     // The Wi-Fi joined and every saved network, the strongest place each is
@@ -1321,7 +1362,7 @@ public final class HotspotHelper {
                 if (scans != null) {
 
                     for (ScanResult r : scans) {
-                        noteHeard(heard, r.SSID, r.level, r.frequency);
+                        noteHeard(heard, r.SSID, apOf(r));
                     }
                 }
             } catch (Throwable t) {
@@ -1432,6 +1473,7 @@ public final class HotspotHelper {
 
                 one.put("rssi", where.optInt("rssi"));
                 one.put("freq", where.optInt("freq"));
+                one.put("aps", where.optJSONArray("aps"));
             }
         }
 

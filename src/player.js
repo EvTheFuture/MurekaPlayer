@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.407";
+    const VERSION = "2.0.1.408";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -16061,6 +16061,86 @@
             : n + " networks heard in the last scan";
 
         return found + (list && list.scanning ? ", a new scan is on its way." : ".");
+    }
+
+    // The channel a frequency in MHz is on, 0 when not known
+    function wifiChannel(freq) {
+
+        const f = Number(freq) || 0;
+
+        if (f === 2484) {
+            return 14;
+        }
+
+        if (f >= 2412 && f < 2500) {
+            return Math.round((f - 2407) / 5);
+        }
+
+        if (f >= 5925 && f < 7200) {
+            return Math.round((f - 5950) / 5);
+        }
+
+        return f >= 4900 && f < 5925 ? Math.round((f - 5000) / 5) : 0;
+    }
+
+    // A network's access points heard in the last scan, strongest first
+    function wifiAps(n) {
+
+        return (Array.isArray(n && n.aps) ? n.aps.slice() : []).sort(function (a, b) {
+            return (b.rssi || -200) - (a.rssi || -200);
+        });
+    }
+
+    // One access point in a line: joined, how strong, the band and channel,
+    // its width, its standard and how long ago it was heard
+    function wifiApLine(ap, joinedBssid) {
+
+        const parts = [];
+        const band = wifiBand(ap.freq);
+        const ch = wifiChannel(ap.freq);
+
+        if (joinedBssid && ap.bssid === String(joinedBssid).toLowerCase()) {
+            parts.push("Joined");
+        }
+
+        if (typeof ap.rssi === "number") {
+            parts.push(wifiStrength(ap.rssi) + ", " + ap.rssi + " dBm");
+        }
+
+        if (band) {
+            parts.push(band + (ch ? " channel " + ch : ""));
+        }
+
+        if (ap.width) {
+            parts.push(ap.width + " MHz wide");
+        }
+
+        if (wifiStandardName(ap.standard)) {
+            parts.push(wifiStandardName(ap.standard));
+        }
+
+        if (typeof ap.age === "number") {
+            parts.push(ap.age < 2 ? "heard just now" : "heard " + ap.age + " s ago");
+        }
+
+        return parts.join(", ");
+    }
+
+    // The question before joining another saved network
+    function wifiSwitchText(fromName, toName) {
+
+        return (fromName ? "The Android device is joined to " + fromName + ". Switch from " + fromName + " to " + toName + "?"
+            : "Join " + toName + "?") + " Android drops the network it is on and joins " + toName
+            + ", as choosing it in its Wi-Fi settings does.";
+    }
+
+    // Said for a network without access points listed: not heard, or heard
+    // by a hotspot helper from before they were listed
+    function wifiNoApsText(n) {
+
+        return typeof n.rssi === "number"
+            ? "Heard in the last scan. Its access points are listed once the hotspot helper is started again."
+            : "Not heard in the last scan.";
     }
     // END SHARED misc
 
@@ -79628,17 +79708,13 @@
 
             for (const n of wifiSorted(w.list.saved, joinedId)) {
 
-                // The one joined ringed, the others filled to join
-                options.push({ label: n.ssid || "Hidden network", sub: wifiNetLine(n, joinedId), ring: n.id === joinedId, fn: function () {
+                // The one joined ringed, the others filled. A tap shows the
+                // network's access points and asks before switching to it
+                const count = wifiAps(n).length;
 
-                    if (n.id === joinedId) {
-
-                        showToast("Already joined to " + n.ssid, true);
-                        return;
-                    }
-
-                    wifiJoin(n.id, "from the app");
-                    showToast("Joining " + n.ssid, true);
+                options.push({ label: n.ssid || "Hidden network", sub: wifiNetLine(n, joinedId)
+                    + (count > 1 ? ", " + count + " access points" : ""), ring: n.id === joinedId, fn: function () {
+                    openWifiNetHere(n, joinedId, cur);
                 } });
             }
 
@@ -79661,6 +79737,38 @@
         }
 
         askChoices("Wi-Fi\n" + lines.join("\n"), options, null, false, true);
+    }
+
+    // One saved network: its access points the last scan heard and, unless
+    // joined, the question whether to switch to it
+    function openWifiNetHere(n, joinedId, cur) {
+
+        const title = n.ssid || "Hidden network";
+        const joined = n.id === joinedId;
+        const lines = [];
+        const options = [];
+
+        for (const ap of wifiAps(n)) {
+            lines.push((ap.bssid || "Access point") + ": " + wifiApLine(ap, cur ? cur.bssid : ""));
+        }
+
+        if (!lines.length) {
+            lines.push(wifiNoApsText(n));
+        }
+
+        if (!joined) {
+
+            lines.push("");
+            lines.push(wifiSwitchText(cur && cur.ssid ? cur.ssid : "", title));
+            options.push({ label: "Switch to " + title, fn: function () {
+
+                wifiJoin(n.id, "from the app");
+                showToast("Switching to " + title, true);
+            } });
+        }
+
+        options.push({ label: "Back", ring: true, fn: openWifiHere });
+        askChoices(title + "\n" + lines.join("\n"), options, null, false, true);
     }
 
     function paintMsgBadge() {
@@ -88845,16 +88953,68 @@
         color: var(--muted);
     }
 
+    .wfNet .ico:last-child {
+        width: 18px;
+        height: 18px;
+        margin-left: auto;
+    }
+
+    .wfItem {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .wfItem.open .wfNet {
+        border-bottom-left-radius: 0;
+        border-bottom-right-radius: 0;
+    }
+
+    /* An open network: its access points, then the switch */
+    .wfMore {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 12px 14px 14px;
+        border: 1px solid var(--line);
+        border-top: none;
+        border-radius: 0 0 12px 12px;
+    }
+
+    .wfMore .swBtn {
+        align-self: flex-start;
+    }
+
+    .wfAp {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding-left: 10px;
+        box-shadow: inset 2px 0 0 var(--line);
+    }
+
+    .wfAp.joined {
+        box-shadow: inset 2px 0 0 var(--accent);
+    }
+
+    .wfApAddr {
+        font-size: 14px;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .wfApWhat {
+        color: var(--muted);
+        font-size: 13px;
+    }
+
     .wfNet.joined {
         border-color: rgba(72, 225, 235, 0.6);
-        cursor: default;
     }
 
     .wfNet.joined .ico {
         color: var(--accent);
     }
 
-    .wfNet:not(.joined):hover {
+    .wfNet:hover {
         filter: brightness(1.15);
     }
 
@@ -97418,6 +97578,86 @@
 
         return found + (list && list.scanning ? ", a new scan is on its way." : ".");
     }
+
+    // The channel a frequency in MHz is on, 0 when not known
+    function wifiChannel(freq) {
+
+        const f = Number(freq) || 0;
+
+        if (f === 2484) {
+            return 14;
+        }
+
+        if (f >= 2412 && f < 2500) {
+            return Math.round((f - 2407) / 5);
+        }
+
+        if (f >= 5925 && f < 7200) {
+            return Math.round((f - 5950) / 5);
+        }
+
+        return f >= 4900 && f < 5925 ? Math.round((f - 5000) / 5) : 0;
+    }
+
+    // A network's access points heard in the last scan, strongest first
+    function wifiAps(n) {
+
+        return (Array.isArray(n && n.aps) ? n.aps.slice() : []).sort(function (a, b) {
+            return (b.rssi || -200) - (a.rssi || -200);
+        });
+    }
+
+    // One access point in a line: joined, how strong, the band and channel,
+    // its width, its standard and how long ago it was heard
+    function wifiApLine(ap, joinedBssid) {
+
+        const parts = [];
+        const band = wifiBand(ap.freq);
+        const ch = wifiChannel(ap.freq);
+
+        if (joinedBssid && ap.bssid === String(joinedBssid).toLowerCase()) {
+            parts.push("Joined");
+        }
+
+        if (typeof ap.rssi === "number") {
+            parts.push(wifiStrength(ap.rssi) + ", " + ap.rssi + " dBm");
+        }
+
+        if (band) {
+            parts.push(band + (ch ? " channel " + ch : ""));
+        }
+
+        if (ap.width) {
+            parts.push(ap.width + " MHz wide");
+        }
+
+        if (wifiStandardName(ap.standard)) {
+            parts.push(wifiStandardName(ap.standard));
+        }
+
+        if (typeof ap.age === "number") {
+            parts.push(ap.age < 2 ? "heard just now" : "heard " + ap.age + " s ago");
+        }
+
+        return parts.join(", ");
+    }
+
+    // The question before joining another saved network
+    function wifiSwitchText(fromName, toName) {
+
+        return (fromName ? "The Android device is joined to " + fromName + ". Switch from " + fromName + " to " + toName + "?"
+            : "Join " + toName + "?") + " Android drops the network it is on and joins " + toName
+            + ", as choosing it in its Wi-Fi settings does.";
+    }
+
+    // Said for a network without access points listed: not heard, or heard
+    // by a hotspot helper from before they were listed
+    function wifiNoApsText(n) {
+
+        return typeof n.rssi === "number"
+            ? "Heard in the last scan. Its access points are listed once the hotspot helper is started again."
+            : "Not heard in the last scan.";
+    }
     // END SHARED misc
 
     // BEGIN SHARED songrow
@@ -103459,7 +103699,7 @@
                 wifiRead(true);
             } }]
         });
-        wifiPanel = { box: box, timer: 0 };
+        wifiPanel = { box: box, timer: 0, open: {} };
         wifiRead(true);
     }
 
@@ -103572,34 +103812,7 @@
         box.appendChild(head);
 
         for (const n of wifiSorted(w.list.saved, joinedId)) {
-
-            const b = document.createElement("button");
-            const words = document.createElement("span");
-            const name = document.createElement("span");
-            const sub = document.createElement("span");
-            const joined = n.id === joinedId;
-
-            b.type = "button";
-            b.className = "wfNet" + (joined ? " joined" : "");
-            b.appendChild(icon(typeof n.rssi === "number" ? "wifi" + wifiArcs(wifiLevel(n.rssi)) : "wifi0"));
-            words.className = "wfNetWords";
-            name.className = "wfNetName";
-            name.textContent = n.ssid || "Hidden network";
-            sub.className = "wfNetSub";
-            sub.textContent = wifiNetLine(n, joinedId);
-            words.appendChild(name);
-            words.appendChild(sub);
-            b.appendChild(words);
-            b.addEventListener("click", function () {
-
-                if (joined) {
-                    return;
-                }
-
-                send("wifiConnect", n.id);
-                toast("Joining " + (n.ssid || "the network"), "note");
-            });
-            nets.appendChild(b);
+            nets.appendChild(wifiNetItem(panel, n, joinedId, cur));
         }
 
         if (!w.list.saved.length) {
@@ -103614,6 +103827,104 @@
         heard.className = "swAbout";
         heard.textContent = wifiHeardLine(w.list);
         box.appendChild(heard);
+    }
+
+    // One saved network in the Wi-Fi panel: a tap opens it, showing its
+    // access points the last scan heard and, unless joined, a button to
+    // switch to it, asked first. What is open stays open as it is read again
+    function wifiNetItem(panel, n, joinedId, cur) {
+
+        const item = document.createElement("div");
+        const b = document.createElement("button");
+        const words = document.createElement("span");
+        const name = document.createElement("span");
+        const sub = document.createElement("span");
+        const joined = n.id === joinedId;
+        const aps = wifiAps(n);
+        const open = panel.open[n.id] === true;
+        const title = n.ssid || "Hidden network";
+
+        item.className = "wfItem" + (open ? " open" : "");
+        b.type = "button";
+        b.className = "wfNet" + (joined ? " joined" : "");
+        b.setAttribute("aria-expanded", open ? "true" : "false");
+        b.appendChild(icon(typeof n.rssi === "number" ? "wifi" + wifiArcs(wifiLevel(n.rssi)) : "wifi0"));
+        words.className = "wfNetWords";
+        name.className = "wfNetName";
+        name.textContent = title;
+        sub.className = "wfNetSub";
+        sub.textContent = wifiNetLine(n, joinedId) + (aps.length > 1 ? ", " + aps.length + " access points" : "");
+        words.appendChild(name);
+        words.appendChild(sub);
+        b.appendChild(words);
+        b.appendChild(icon(open ? "chevronDown" : "chevronRight"));
+        b.addEventListener("click", function () {
+
+            panel.open[n.id] = !open;
+            item.replaceWith(wifiNetItem(panel, n, joinedId, cur));
+        });
+        item.appendChild(b);
+
+        if (!open) {
+            return item;
+        }
+
+        const more = document.createElement("div");
+
+        more.className = "wfMore";
+
+        for (const ap of aps) {
+
+            const line = document.createElement("div");
+            const addr = document.createElement("span");
+            const what = document.createElement("span");
+
+            line.className = "wfAp" + (cur && cur.bssid && ap.bssid === String(cur.bssid).toLowerCase() ? " joined" : "");
+            addr.className = "wfApAddr";
+            addr.textContent = ap.bssid || "Access point";
+            what.className = "wfApWhat";
+            what.textContent = wifiApLine(ap, cur ? cur.bssid : "");
+            line.appendChild(addr);
+            line.appendChild(what);
+            more.appendChild(line);
+        }
+
+        if (!aps.length) {
+
+            const none = document.createElement("div");
+
+            none.className = "wfApWhat";
+            none.textContent = wifiNoApsText(n);
+            more.appendChild(none);
+        }
+
+        if (!joined) {
+
+            const go = document.createElement("button");
+
+            go.type = "button";
+            go.className = "swBtn go";
+            go.appendChild(icon("wifi3"));
+            go.appendChild(document.createTextNode("Switch to " + title));
+            go.addEventListener("click", function () {
+
+                const via = reachedVia() === "wifi"
+                    ? " This browser shares that Wi-Fi with the Android device, so it loses the web view until it can reach"
+                        + " the Android device again."
+                    : "";
+
+                askConfirm(wifiSwitchText(cur && cur.ssid ? cur.ssid : "", title) + via, "Switch", via !== "", function () {
+
+                    send("wifiConnect", n.id);
+                    toast("Switching to " + title, "note");
+                });
+            });
+            more.appendChild(go);
+        }
+
+        item.appendChild(more);
+
+        return item;
     }
 
     // Android's level of 0 to 4 for a strength heard in a scan, near enough
