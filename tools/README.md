@@ -137,3 +137,53 @@ When the address is known, no script is needed:
   multicast. The gateway and the sweep still find the device.
 - The app's debug log (Developer in the settings) shows every command as
   `Command <cmd> <arg>`.
+
+# mureka-push-cert
+
+Push the web view's https certificate to the device from the server that
+has it signed, from a certbot deploy hook or cron. Made for the request
+from the web view's https box (Signed by Let's Encrypt or another
+authority): the device keeps the key, so only the certificate goes, and
+the device brings it in only when it is for that key.
+
+    mureka-push-cert /etc/mureka-player/fullchain.pem
+
+Run from certbot's `--deploy-hook` it takes `$RENEWED_LINEAGE/fullchain.pem`
+by itself. A certificate made with `certbot certonly --csr` has no
+lineage and is not renewed by `certbot renew`, so give it the file:
+
+    certbot certonly --csr mureka-player.csr --cert-path cert.pem \
+        --chain-path chain.pem --fullchain-path fullchain.pem \
+        && mureka-push-cert fullchain.pem
+
+## Settings
+
+In the environment or `/etc/mureka-player/push.conf`, a shell file:
+
+    MUREKA_URL=https://10.0.0.1:8443
+    MUREKA_RESOLVE=player.example.com:10.0.0.1
+    MUREKA_PIN='sha256//<base64>;sha256//<base64>'
+
+- `MUREKA_URL`: the device's web view, https on 8443. Plain http on 8080
+  works too, but sends the password in the clear.
+- `MUREKA_RESOLVE`: a name of the certificate and the device's address.
+  curl then checks the device's certificate against that name, while it
+  connects to the address. Only once the device has a certificate for
+  the name: before, it turns the name away, so use the address.
+- `MUREKA_PIN`: the device's public keys to trust, for the first push
+  while it still has its own certificate. The key of the request, which
+  the signed certificate will have, and the key of the one it has now:
+
+      openssl req -in mureka-player.csr -pubkey -noout \
+          | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64
+      openssl s_client -connect 10.0.0.1:8443 < /dev/null 2> /dev/null \
+          | openssl x509 -pubkey -noout \
+          | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64
+
+- `MUREKA_INSECURE=1`: any certificate, on a network of your own only, as
+  the password goes along.
+- `MUREKA_PASS_FILE`: the web view's password, `/etc/mureka-player/password`
+  unless set, `chmod 600`. Without the file no password is sent.
+
+The device answers only where its web view is allowed: its hotspot, a
+Wi-Fi allowed in the settings, or a VPN when allowed there.

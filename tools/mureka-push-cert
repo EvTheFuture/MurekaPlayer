@@ -1,0 +1,138 @@
+#!/bin/sh
+#
+# Push a certificate to Mureka Player's web view on an Android device, from
+# a certbot deploy hook or cron. The certificate is the one signed from the
+# request made in the web view's https box, so it goes alone: the device
+# has the key and checks that the certificate is for it.
+#
+#   mureka-push-cert /etc/mureka-player/fullchain.pem
+#   mureka-push-cert                  with certbot's RENEWED_LINEAGE set
+#
+# Settings, from the environment or /etc/mureka-player/push.conf (sourced):
+#   MUREKA_URL        where the device's web view is, by default
+#                     https://10.0.0.1:8443
+#   MUREKA_RESOLVE    a name of the certificate and the address it is
+#                     reached at, as player.example.com:10.0.0.1, so the
+#                     name is checked while the address is used
+#   MUREKA_PIN        the device's public key to trust, curl's
+#                     sha256//<base64>, several separated by ;
+#   MUREKA_INSECURE   1 to take any certificate, for a first push over a
+#                     network of your own only: the password goes along
+#   MUREKA_PASS_FILE  the web view's password, by default
+#                     /etc/mureka-player/password; without the file no
+#                     password is sent
+#
+# The device answers only on networks where its web view is allowed: its
+# hotspot, a Wi-Fi allowed in the settings, or a VPN when allowed.
+
+CONF="${MUREKA_CONF:-/etc/mureka-player/push.conf}"
+
+if [ -r "$CONF" ]; then
+    . "$CONF"
+fi
+
+URL="${MUREKA_URL:-https://10.0.0.1:8443}"
+PASS_FILE="${MUREKA_PASS_FILE:-/etc/mureka-player/password}"
+CERT="${1:-}"
+
+die() {
+    echo "mureka-push-cert: $*" >&2
+    exit 1
+}
+
+# The certificate: the argument, else the one certbot just renewed
+if [ -z "$CERT" ] && [ -n "$RENEWED_LINEAGE" ]; then
+    CERT="$RENEWED_LINEAGE/fullchain.pem"
+fi
+
+[ -n "$CERT" ] || die "give the certificate, the full chain as PEM"
+[ -r "$CERT" ] || die "cannot read $CERT"
+grep -q -- "-----BEGIN CERTIFICATE-----" "$CERT" || die "$CERT holds no certificate"
+command -v curl > /dev/null 2>&1 || die "curl is needed"
+
+# A text as a JSON string: backslashes and quotes escaped, line ends as \n
+json_string() {
+    printf '%s' "$1" | awk 'BEGIN { ORS = "" } {
+        gsub(/\r/, "")
+        gsub(/\\/, "\\\\")
+        gsub(/"/, "\\\"")
+        if (NR > 1) {
+            print "\\n"
+        }
+        print
+    }'
+}
+
+PASS=""
+
+if [ -r "$PASS_FILE" ]; then
+    PASS="$(tr -d '\r\n' < "$PASS_FILE")"
+fi
+
+# How the device's certificate is trusted
+set -- -sS --max-time 60 -H "Content-Type: application/json"
+
+if [ -n "$MUREKA_RESOLVE" ]; then
+
+    # player.example.com:10.0.0.1 to the address the name is reached at
+    NAME="${MUREKA_RESOLVE%%:*}"
+    ADDR="${MUREKA_RESOLVE#*:}"
+    PORT="$(printf '%s' "$URL" | sed -n 's|^[a-z]*://[^/:]*:\([0-9]*\).*|\1|p')"
+    PORT="${PORT:-443}"
+    URL="$(printf '%s' "$URL" | sed "s|^\([a-z]*://\)[^/:]*|\1$NAME|")"
+    set -- "$@" --resolve "$NAME:$PORT:$ADDR"
+fi
+
+if [ -n "$MUREKA_PIN" ]; then
+    set -- "$@" --pinnedpubkey "$MUREKA_PIN" -k
+elif [ "$MUREKA_INSECURE" = "1" ]; then
+
+    echo "mureka-push-cert: taking any certificate from the device" >&2
+    set -- "$@" -k
+fi
+
+TMP="$(mktemp -d)" || die "no temporary folder"
+trap 'rm -rf "$TMP"' EXIT INT TERM
+JAR="$TMP/cookies"
+
+# Signs in when the web view has a password, keeping the cookie
+if [ -n "$PASS" ]; then
+
+    printf '{"password":"%s"}' "$(json_string "$PASS")" > "$TMP/login.json"
+    CODE="$(curl "$@" -c "$JAR" -o "$TMP/login.out" -w '%{http_code}' --data-binary @"$TMP/login.json" "$URL/login")" \
+        || die "the device did not answer at $URL"
+
+    case "$CODE" in
+        200) ;;
+        401) die "the password is wrong" ;;
+        429) die "too many wrong passwords, wait: $(cat "$TMP/login.out")" ;;
+        *) die "signing in answered HTTP $CODE: $(cat "$TMP/login.out")" ;;
+    esac
+fi
+
+# The certificate alone, for the device's own key, the password again as
+# the https box asks for it
+printf '{"cert":"%s","key":"","current":"%s"}' "$(json_string "$(cat "$CERT")")" "$(json_string "$PASS")" > "$TMP/tls.json"
+CODE="$(curl "$@" -b "$JAR" -o "$TMP/tls.out" -w '%{http_code}' --data-binary @"$TMP/tls.json" "$URL/tls")" \
+    || die "the device did not answer at $URL"
+ANSWER="$(cat "$TMP/tls.out")"
+
+# Signs out again, the cookie is no longer needed
+if [ -n "$PASS" ]; then
+    curl "$@" -b "$JAR" -o /dev/null -X POST --data '{}' "$URL/logout" > /dev/null 2>&1
+fi
+
+# One field of the answer, a JSON string, empty without it
+field() {
+    printf '%s' "$ANSWER" | sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p"
+}
+
+case "$CODE" in
+    200) ;;
+    400) die "not brought in: $(field error)" ;;
+    401) die "not signed in, is the password file right?" ;;
+    403) die "refused, a wrong password or an address the device does not take: $ANSWER" ;;
+    *) die "HTTP $CODE: $ANSWER" ;;
+esac
+
+echo "mureka-push-cert: brought in, valid until $(field until), https switches to it now"
