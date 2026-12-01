@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.413";
+    const VERSION = "2.0.1.414";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -52127,7 +52127,7 @@
                     const blob = body instanceof Blob ? body : new Blob([body || ""]);
 
                     dbgLog("Command", "From the web view here: a song to remix, " + Math.round(blob.size / 1024) + " kB");
-                    return inPageLater(hostCreateUpload, { blob: blob, name: q("name"), type: q("type") }, 600000);
+                    return inPageLater(hostCreateUpload, { blob: blob, name: q("name"), type: q("type"), pick: q("pick") === "1" }, 600000);
                 }
             } else if (path === "/state") {
                 return inPageAwaitState(q("since"));
@@ -79216,16 +79216,7 @@
     // A song file uploaded to Mureka and made ready to remix
     async function createUploadFile(file, pickHere) {
 
-        const res = await createRun("Uploading the song", function () {
-
-            return createUpload(file, file.name, function (text, share) {
-
-                createBusy = text;
-                createProgress = typeof share === "number" ? share : null;
-                paintCreateStatus();
-                publishHostSoon();
-            });
-        });
+        const res = await createUploadOnly(file);
 
         if (res) {
 
@@ -79236,6 +79227,22 @@
         }
 
         return false;
+    }
+
+    // A song file uploaded to Mureka, its steps told here and to the web
+    // view, the resource Mureka keeps it as, or null
+    async function createUploadOnly(file) {
+
+        return createRun("Uploading the song", function () {
+
+            return createUpload(file, file.name, function (text, share) {
+
+                createBusy = text;
+                createProgress = typeof share === "number" ? share : null;
+                paintCreateStatus();
+                publishHostSoon();
+            });
+        });
     }
 
     // A song recorded with the microphone, uploaded to Mureka and made
@@ -80766,6 +80773,11 @@
                 res.kind = "song";
             }
 
+            // A song just uploaded from the web view, kept as sent from there
+            if (a.via === "upload" || a.via === "record") {
+                res.via = a.via;
+            }
+
             // The part chosen in the web view's trimmer
             const range = Number(a.end) > Number(a.start || 0) ? { start: Math.max(0, Number(a.start) || 0), end: Number(a.end) } : null;
 
@@ -80820,8 +80832,29 @@
         }
 
         const name = createText(ask && ask.name, 200) || "Uploaded song.mp3";
+        const file = new File([blob], name, { type: blob.type || "audio/mpeg" });
 
-        createUploadFile(new File([blob], name, { type: blob.type || "audio/mpeg" })).then(function (ok) {
+        // Uploaded only, the web view then has the part chosen in its own
+        // trimmer, as the mobile player opens its own after an upload
+        if (ask && ask.pick === true) {
+
+            createUploadOnly(file).then(function (res) {
+
+                if (!res) {
+
+                    hostReply(id, JSON.stringify({ ok: false, why: createNote.text }));
+                    return;
+                }
+
+                res.via = /^Recording \d/.test(name) ? "record" : "upload";
+                hostReply(id, JSON.stringify({ ok: true, resource: { id: res.id, title: res.title, ms: res.ms, url: res.url, via: res.via } }));
+            }, function () {
+                hostReply(id, JSON.stringify({ ok: false, why: "Something went wrong" }));
+            });
+            return;
+        }
+
+        createUploadFile(file).then(function (ok) {
             hostReply(id, JSON.stringify({ ok: ok, why: createNote.text }));
         }, function () {
             hostReply(id, JSON.stringify({ ok: false, why: "Something went wrong" }));
@@ -124558,10 +124591,14 @@
             // While the phone asks Mureka the form dims under a large ring,
             // a bar under it for how far an upload has come, this browser's
             // own sending to the phone first
-            const share = crSending ? crSending.share : typeof c.progress === "number" ? c.progress : null;
+            // Once the song is all sent, the phone's own steps take over as
+            // soon as it tells them: reading it, its upload to Mureka with
+            // a bar of its own, Mureka taking it in
+            const sending = crSending && !(crSending.handed && c.busy) ? crSending : null;
+            const share = sending ? sending.share : typeof c.progress === "number" ? c.progress : null;
 
-            $("crWait").style.display = c.busy || crSending ? "flex" : "none";
-            $("crWaitText").textContent = crSending ? crSending.text : c.busy || "";
+            $("crWait").style.display = c.busy || sending ? "flex" : "none";
+            $("crWaitText").textContent = sending ? sending.text : c.busy || "";
             $("crWaitBar").style.visibility = typeof share === "number" ? "visible" : "hidden";
             $("crWaitFill").style.width = Math.round((share || 0) * 100) + "%";
 
@@ -124651,7 +124688,7 @@
         const song = x.kind === "song";
         const use = function (range) {
 
-            const ask = { op: "use", id: x.id, title: x.title, ms: x.ms, url: x.url || "", kind: song ? "song" : "" };
+            const ask = { op: "use", id: x.id, title: x.title, ms: x.ms, url: x.url || "", kind: song ? "song" : "", via: x.via || "" };
 
             if (range) {
 
@@ -124729,7 +124766,13 @@
         const xhr = new XMLHttpRequest();
         const show = function (share) {
 
-            crSending = share === null ? null : { text: "Sending the song to the Android device, " + Math.round(share * 100) + " % of " + mb, share: share, xhr: xhr };
+            // All sent, the browser may still wait for the end of the
+            // request, so the phone is waited for, its steps shown when told
+            if (share !== null && share >= 1) {
+                crSending = { text: "The Android device takes the song", share: null, xhr: xhr, handed: true };
+            } else {
+                crSending = share === null ? null : { text: "Sending the song to the Android device, " + Math.round(share * 100) + " % of " + mb, share: share, xhr: xhr };
+            }
 
             if (crLastState) {
                 paintCreatePop(crLastState, false);
@@ -124739,7 +124782,14 @@
 
             show(null);
 
-            if (r && r.ok) {
+            // Uploaded, the part to remix is chosen next, as in the mobile
+            // player. An Android device of an earlier version makes it ready
+            // whole at once instead
+            if (r && r.ok && r.resource) {
+
+                toast("The song is uploaded, choose the part to remix", "ok");
+                crRemixPart(r.resource, null);
+            } else if (r && r.ok) {
                 toast("The song is ready to remix", "ok");
             } else {
                 toast(r && r.why ? r.why : "The song could not be uploaded", "bad");
@@ -124747,7 +124797,7 @@
         };
 
         show(0);
-        xhr.open("POST", "/createUpload?name=" + encodeURIComponent(file.name || "song.mp3") + "&type=" + encodeURIComponent(file.type || "audio/mpeg"), true);
+        xhr.open("POST", "/createUpload?pick=1&name=" + encodeURIComponent(file.name || "song.mp3") + "&type=" + encodeURIComponent(file.type || "audio/mpeg"), true);
         xhr.setRequestHeader("Content-Type", file.type || "audio/mpeg");
         xhr.upload.addEventListener("progress", function (ev) {
 
@@ -124758,7 +124808,7 @@
 
         // Sent whole, the phone's own steps show from here
         xhr.upload.addEventListener("load", function () {
-            show(null);
+            show(1);
         });
         xhr.addEventListener("load", function () {
 
@@ -125435,8 +125485,9 @@
     $("crClose").addEventListener("click", closeCreatePop);
     $("crStop").addEventListener("click", function () {
 
-        // A song still on its way to the phone is let go here
-        if (crSending && crSending.xhr) {
+        // A song still on its way to the phone is let go here; once it is
+        // there, the phone's upload to Mureka is stopped
+        if (crSending && crSending.xhr && !crSending.handed) {
 
             crSending.xhr.abort();
             return;

@@ -2462,6 +2462,9 @@ final class WebViewServer {
             ask.put("name", name.length() <= 200 ? name : name.substring(0, 200));
             ask.put("type", type.startsWith("audio/") && type.length() < 40 ? type : "audio/mpeg");
             ask.put("data", java.util.Base64.getEncoder().encodeToString(body));
+
+            // Uploaded only, the browser has the part chosen next
+            ask.put("pick", "1".equals(param(query, "pick")));
         } catch (JSONException e) {
 
             send(out, 400, "application/json", bytes("{\"ok\":false}"));

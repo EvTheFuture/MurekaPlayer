@@ -40108,10 +40108,14 @@
             // While the phone asks Mureka the form dims under a large ring,
             // a bar under it for how far an upload has come, this browser's
             // own sending to the phone first
-            const share = crSending ? crSending.share : typeof c.progress === "number" ? c.progress : null;
+            // Once the song is all sent, the phone's own steps take over as
+            // soon as it tells them: reading it, its upload to Mureka with
+            // a bar of its own, Mureka taking it in
+            const sending = crSending && !(crSending.handed && c.busy) ? crSending : null;
+            const share = sending ? sending.share : typeof c.progress === "number" ? c.progress : null;
 
-            $("crWait").style.display = c.busy || crSending ? "flex" : "none";
-            $("crWaitText").textContent = crSending ? crSending.text : c.busy || "";
+            $("crWait").style.display = c.busy || sending ? "flex" : "none";
+            $("crWaitText").textContent = sending ? sending.text : c.busy || "";
             $("crWaitBar").style.visibility = typeof share === "number" ? "visible" : "hidden";
             $("crWaitFill").style.width = Math.round((share || 0) * 100) + "%";
 
@@ -40201,7 +40205,7 @@
         const song = x.kind === "song";
         const use = function (range) {
 
-            const ask = { op: "use", id: x.id, title: x.title, ms: x.ms, url: x.url || "", kind: song ? "song" : "" };
+            const ask = { op: "use", id: x.id, title: x.title, ms: x.ms, url: x.url || "", kind: song ? "song" : "", via: x.via || "" };
 
             if (range) {
 
@@ -40279,7 +40283,13 @@
         const xhr = new XMLHttpRequest();
         const show = function (share) {
 
-            crSending = share === null ? null : { text: "Sending the song to the Android device, " + Math.round(share * 100) + " % of " + mb, share: share, xhr: xhr };
+            // All sent, the browser may still wait for the end of the
+            // request, so the phone is waited for, its steps shown when told
+            if (share !== null && share >= 1) {
+                crSending = { text: "The Android device takes the song", share: null, xhr: xhr, handed: true };
+            } else {
+                crSending = share === null ? null : { text: "Sending the song to the Android device, " + Math.round(share * 100) + " % of " + mb, share: share, xhr: xhr };
+            }
 
             if (crLastState) {
                 paintCreatePop(crLastState, false);
@@ -40289,7 +40299,14 @@
 
             show(null);
 
-            if (r && r.ok) {
+            // Uploaded, the part to remix is chosen next, as in the mobile
+            // player. An Android device of an earlier version makes it ready
+            // whole at once instead
+            if (r && r.ok && r.resource) {
+
+                toast("The song is uploaded, choose the part to remix", "ok");
+                crRemixPart(r.resource, null);
+            } else if (r && r.ok) {
                 toast("The song is ready to remix", "ok");
             } else {
                 toast(r && r.why ? r.why : "The song could not be uploaded", "bad");
@@ -40297,7 +40314,7 @@
         };
 
         show(0);
-        xhr.open("POST", "/createUpload?name=" + encodeURIComponent(file.name || "song.mp3") + "&type=" + encodeURIComponent(file.type || "audio/mpeg"), true);
+        xhr.open("POST", "/createUpload?pick=1&name=" + encodeURIComponent(file.name || "song.mp3") + "&type=" + encodeURIComponent(file.type || "audio/mpeg"), true);
         xhr.setRequestHeader("Content-Type", file.type || "audio/mpeg");
         xhr.upload.addEventListener("progress", function (ev) {
 
@@ -40308,7 +40325,7 @@
 
         // Sent whole, the phone's own steps show from here
         xhr.upload.addEventListener("load", function () {
-            show(null);
+            show(1);
         });
         xhr.addEventListener("load", function () {
 
@@ -40985,8 +41002,9 @@
     $("crClose").addEventListener("click", closeCreatePop);
     $("crStop").addEventListener("click", function () {
 
-        // A song still on its way to the phone is let go here
-        if (crSending && crSending.xhr) {
+        // A song still on its way to the phone is let go here; once it is
+        // there, the phone's upload to Mureka is stopped
+        if (crSending && crSending.xhr && !crSending.handed) {
 
             crSending.xhr.abort();
             return;
