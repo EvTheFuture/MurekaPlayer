@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.414";
+    const VERSION = "2.0.1.415";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -73681,10 +73681,13 @@
         }
     }
 
-    function rememberRemixFrom(feedId, remix) {
+    // source: the song the remix was made from, when known here, so its
+    // part can be chosen again on its waveform
+    function rememberRemixFrom(feedId, remix, source) {
 
         const id = String(feedId || "").replace(/[^0-9]/g, "");
         const clean = createCleanRemix(remix);
+        const from = createCleanSource(source);
 
         if (!id || !clean) {
             return;
@@ -73694,7 +73697,7 @@
             return e && e.feed !== id;
         });
 
-        list.push({ feed: id, remix: clean, at: Date.now() });
+        list.push(from ? { feed: id, remix: clean, source: from, at: Date.now() } : { feed: id, remix: clean, at: Date.now() });
 
         while (list.length > 1 && JSON.stringify(list).length > REMIX_FROM_MAX) {
             list.shift();
@@ -73718,6 +73721,68 @@
         }) : null;
 
         return hit ? hit.remix : null;
+    }
+
+    // The song a generation's remix was made from, kept when it was made
+    function remixSourceFromFeed(feedId) {
+
+        const id = String(feedId || "");
+        const hit = id ? loadRemixFrom().find(function (e) {
+            return e && e.feed === id;
+        }) : null;
+
+        return hit ? createCleanSource(hit.source) : null;
+    }
+
+    // The song a remix was made from, found by the remix's name, which is
+    // the song's with (Remix) after it: among the songs uploaded to Mureka
+    // for an uploaded one, else in the library. null when not found
+    async function createRemixSourceFind(remix) {
+
+        const name = String(remix && remix.title || "").replace(/\s*\(Remix\)\s*$/i, "").trim();
+
+        if (!name) {
+            return null;
+        }
+
+        if (Number(remix.source_type) === 2) {
+
+            let last = "0";
+
+            for (let i = 0; i < 5; i++) {
+
+                let page = null;
+
+                try {
+                    page = await createResources(last);
+                } catch (e) {
+                    return null;
+                }
+
+                const hit = page.list.find(function (r) {
+                    return r.title === name && r.url;
+                });
+
+                if (hit) {
+                    return createCleanSource({ id: hit.id, title: hit.title, ms: hit.ms, url: hit.url });
+                }
+
+                if (!page.more) {
+                    return null;
+                }
+
+                last = page.last;
+            }
+
+            return null;
+        }
+
+        const song = cache.songs.find(function (x) {
+            return x.title === name && x.mp3_url;
+        });
+
+        return song ? createCleanSource({ id: song.song_id, title: song.title, ms: Number(song.duration_milliseconds) || 0,
+            url: song.mp3_url, kind: "song" }) : null;
     }
 
     // Songs are made through Mureka's site too, so its requests to make
@@ -75331,7 +75396,7 @@
         createRemember(feedId, into.wish);
 
         if (feedId && body.remix) {
-            rememberRemixFrom(feedId, body.remix);
+            rememberRemixFrom(feedId, body.remix, createDraft ? createDraft.remixSource : null);
         }
 
         createWatchNew();
@@ -77028,6 +77093,19 @@
                 changes.remix = used.remix;
                 changes.remixName = used.name;
                 changes.remixStyle = used.style;
+
+                // The song remixed, kept when it was made or found by name,
+                // so Choose the part shows and opens on the part used before
+                const source = remixSourceFromFeed(feedId) || await createRemixSourceFind(used.remix);
+
+                if (source) {
+
+                    changes.remixSource = source;
+                    changes.remixVia = source.kind === "song" ? "library" : "resources";
+                }
+
+                dbgLog("Create", "the song remixed " + (source ? "is " + (source.kind === "song" ? "library song " : "uploaded song ")
+                    + source.id + ", " + source.title + ", its part can be chosen again" : "was not found, the part cannot be chosen again"));
             }
 
             return { changes: changes, style: changes.style, lyrics: changes.lyrics, instrumental: instrumental, remix: ref, remixed: !!used };
