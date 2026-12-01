@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.411";
+    const VERSION = "2.0.1.412";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -104168,11 +104168,12 @@
         }
 
         // What is wrong, the phone first: gone, offline, or this browser
-        // without the internet. Nothing when all is well
+        // without the internet, Offline for each, the title telling which.
+        // Nothing when all is well
         let bad = null;
 
         if (!online && phoneSeen) {
-            bad = { text: "No connection", title: "This browser cannot reach the Android device" };
+            bad = { text: "Offline", title: "This browser cannot reach the Android device" };
         } else if (s && s.offline === true) {
             bad = { text: "Offline", title: "The Android device has no internet, only songs stored on it play" };
         } else if (browserNet === false) {
