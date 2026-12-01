@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.404";
+    const VERSION = "2.0.1.405";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -4596,7 +4596,7 @@
     // are set
     function badgeOrderFrom(v) {
 
-        const known = ["msg", "net", "heat", "battery", "wg", "hotspot"];
+        const known = ["msg", "net", "heat", "battery", "wg", "hotspot", "wifi"];
         const list = Array.isArray(v) ? v : String(v || "").split(",");
         const seen = {};
 
@@ -4756,6 +4756,7 @@
             waveSource: "mureka",
             bpmSource: "mureka-song",
             onlineBadge: "fade",
+            wifiBadge: true,
             goneOnMureka: "ask",
             webUpNext: true,
             webWave: true,
@@ -4802,6 +4803,7 @@
             webNames: false,
             webHotspotBadge: false,
             webWgBadge: false,
+            webWifiBadge: true,
             webWhoName: true,
             webListSide: "auto",
             webHeatBadge: true,
@@ -5058,6 +5060,7 @@
                     bpmSource: (parsed.bpmSource === "song-mureka" || parsed.bpmSource === "mureka")
                         ? parsed.bpmSource : "mureka-song",
                     onlineBadge: parsed.onlineBadge === "always" ? "always" : "fade",
+                    wifiBadge: parsed.wifiBadge !== false,
                     goneOnMureka: (parsed.goneOnMureka === "remove" || parsed.goneOnMureka === "rescan")
                         ? parsed.goneOnMureka : "ask",
                     webUpNext: parsed.webUpNext !== false,
@@ -5106,6 +5109,7 @@
                     webNames: parsed.webNames === true,
                     webHotspotBadge: parsed.webHotspotBadge === true,
                     webWgBadge: parsed.webWgBadge === true,
+                    webWifiBadge: parsed.webWifiBadge !== false,
                     webWhoName: parsed.webWhoName !== false,
                     webListSide: parsed.webListSide === "always" || parsed.webListSide === "never" ? parsed.webListSide : "auto",
                     webHeatBadge: parsed.webHeatBadge !== false,
@@ -15204,7 +15208,7 @@
     // BEGIN SHARED misc
     // Written by embed-webview.sh from src/shared/misc.js. Change that
     // file and run make embed, never the lines up to END SHARED misc
-    // Small helpers: the debug log's values, a percent as shown, toast times, the cover editor, the kinds of notifications, the credits, a bar for a song heard before it is taken, a slot under a row eased open and shut, the trimmer's quiet spot.
+    // Small helpers: the debug log's values, a percent as shown, toast times, the cover editor, the kinds of notifications, the credits, a bar for a song heard before it is taken, a slot under a row eased open and shut, the trimmer's quiet spot, the Wi-Fi panel's words.
     // Shared by the player and the web view's page, src/shared/misc.js,
     // inlined into both by embed-webview.sh
 
@@ -15854,6 +15858,166 @@
         return "\"" + title + "\" is not one the filters let through. Play now plays it at once,"
             + " then the queue goes on as it was. Play the set from here plays it and every other song of the set, then the"
             + " queue goes on. Play after this song puts it right after the song playing.";
+    }
+
+    // The Wi-Fi band from its frequency in MHz
+    function wifiBand(freq) {
+
+        const f = Number(freq) || 0;
+
+        if (f >= 5925) {
+            return "6 GHz";
+        }
+
+        if (f >= 4900) {
+            return "5 GHz";
+        }
+
+        return f >= 2400 ? "2.4 GHz" : "";
+    }
+
+    // How strong a Wi-Fi is heard, in a word, from its dBm
+    function wifiStrength(rssi) {
+
+        const r = Number(rssi);
+
+        if (!isFinite(r)) {
+            return "";
+        }
+
+        if (r >= -55) {
+            return "Excellent";
+        }
+
+        if (r >= -67) {
+            return "Good";
+        }
+
+        return r >= -75 ? "Fair" : "Weak";
+    }
+
+    // Android's Wi-Fi standard by its number, as Wi-Fi itself names it
+    function wifiStandardName(n) {
+
+        const names = { 1: "Older Wi-Fi", 4: "Wi-Fi 4", 5: "Wi-Fi 5", 6: "Wi-Fi 6", 7: "Wi-Fi 802.11ad", 8: "Wi-Fi 7" };
+
+        return names[Number(n)] || "";
+    }
+
+    // The arcs lit in the Wi-Fi icon, 0 to 3, from Android's level 0 to 4
+    function wifiArcs(level) {
+
+        const l = Math.max(0, Math.min(4, Number(level) || 0));
+
+        return Math.round(l * 3 / 4);
+    }
+
+    // The Wi-Fi icon's shapes: the dot and three arcs, as many lit as given
+    // and the others faint, struck through when Wi-Fi is off
+    function wifiIconParts(lit, off) {
+
+        const arcs = ["M8.53 16.11a6 6 0 0 1 6.95 0", "M5 12.55a11 11 0 0 1 14.08 0", "M1.42 9a16 16 0 0 1 21.16 0"];
+        const parts = [["line", { x1: "12", y1: "20", x2: "12.01", y2: "20" }]];
+
+        arcs.forEach(function (d, i) {
+            parts.push(["path", i < lit ? { d: d } : { d: d, opacity: "0.3" }]);
+        });
+
+        if (off) {
+            parts.push(["line", { x1: "3", y1: "3", x2: "21", y2: "21" }]);
+        }
+
+        return parts;
+    }
+
+    // The saved networks in the order shown: the one joined, those heard
+    // strongest first, then the others by name
+    function wifiSorted(list, joinedId) {
+
+        return (Array.isArray(list) ? list.slice() : []).sort(function (a, b) {
+
+            const ja = a.id === joinedId ? 1 : 0;
+            const jb = b.id === joinedId ? 1 : 0;
+            const ha = typeof a.rssi === "number" ? a.rssi : -999;
+            const hb = typeof b.rssi === "number" ? b.rssi : -999;
+
+            if (ja !== jb) {
+                return jb - ja;
+            }
+
+            if (ha !== hb) {
+                return hb - ha;
+            }
+
+            return String(a.ssid).localeCompare(String(b.ssid));
+        });
+    }
+
+    // The line under a saved network: joined, heard or not, how strong, the
+    // band and how it is locked
+    function wifiNetLine(n, joinedId) {
+
+        const parts = [];
+        const heard = typeof n.rssi === "number";
+
+        parts.push(n.id === joinedId ? "Joined" : (heard ? "In range" : "Not in range"));
+
+        if (heard) {
+
+            parts.push(wifiStrength(n.rssi) + ", " + n.rssi + " dBm");
+
+            if (wifiBand(n.freq)) {
+                parts.push(wifiBand(n.freq));
+            }
+        }
+
+        if (n.sec) {
+            parts.push(n.sec);
+        }
+
+        return parts.join(", ");
+    }
+
+    // What is known of the Wi-Fi joined, as label and value pairs. now is
+    // the phone's own reading, cur the helper's, either may be missing
+    function wifiFacts(now, cur) {
+
+        const facts = [];
+        const n = now || {};
+        const c = cur || {};
+        const rssi = typeof c.rssi === "number" ? c.rssi : n.rssi;
+        const freq = c.freq || n.freq;
+        const speed = c.speed || n.speed;
+
+        if (c.ssid || n.ssid) {
+            facts.push(["Network", c.ssid || n.ssid]);
+        }
+
+        if (typeof rssi === "number") {
+            facts.push(["Signal", wifiStrength(rssi) + ", " + rssi + " dBm"]);
+        }
+
+        if (freq) {
+            facts.push(["Band", wifiBand(freq) + ", " + freq + " MHz"]);
+        }
+
+        if (speed > 0) {
+            facts.push(["Link speed", speed + " Mbps"]);
+        }
+
+        if (wifiStandardName(c.standard)) {
+            facts.push(["Standard", wifiStandardName(c.standard)]);
+        }
+
+        if (c.ip) {
+            facts.push(["Address", c.ip]);
+        }
+
+        if (c.bssid && c.bssid !== "02:00:00:00:00:00") {
+            facts.push(["Access point", c.bssid]);
+        }
+
+        return facts;
     }
     // END SHARED misc
 
@@ -44231,6 +44395,11 @@
             wgBadge: isApkHost() && typeof window.MurekaHost.wireGuardState === "function"
                 ? wgBadgeState() : null,
             wgBadgeOn: settings.webWgBadge === true,
+
+            // The Wi-Fi the phone has joined and how strong, for the Wi-Fi
+            // badge: on, joined, rssi, level 0 to 4, ssid when known
+            wifiBadge: isApkHost() && typeof window.MurekaHost.wifiState === "function" ? wifiBadgeState() : null,
+            wifiBadgeOn: settings.webWifiBadge !== false,
             whoNameOn: settings.webWhoName !== false,
             listSide: settings.webListSide === "always" || settings.webListSide === "never" ? settings.webListSide : "auto",
 
@@ -44996,6 +45165,71 @@
         return wgBadgeRead;
     }
 
+    // The phone's Wi-Fi for the badges, read at most every two seconds, or
+    // at once when asked fresh. null outside the app
+    let wifiBadgeRead = null;
+    let wifiBadgeAt = 0;
+
+    function wifiBadgeState(fresh) {
+
+        if (!fresh && Date.now() - wifiBadgeAt < 2000) {
+            return wifiBadgeRead;
+        }
+
+        let st = null;
+
+        try {
+            st = JSON.parse(window.MurekaHost.wifiState() || "null");
+        } catch (e) {
+            st = null;
+        }
+
+        wifiBadgeRead = st && typeof st.on === "boolean" ? st : null;
+        wifiBadgeAt = Date.now();
+
+        return wifiBadgeRead;
+    }
+
+    // The Wi-Fi panel's figures: the phone's own reading, whether the
+    // hotspot helper runs, and the joined and saved networks as the helper
+    // reads them, null without it. With scan a new scan is asked for
+    function hostWifi(scan) {
+
+        let list = null;
+
+        if (isApkHost() && typeof window.MurekaHost.wifiNetworks === "function") {
+
+            try {
+                list = JSON.parse(window.MurekaHost.wifiNetworks(scan === true ? "1" : "0") || "null");
+            } catch (e) {
+                list = null;
+            }
+        }
+
+        return {
+            now: isApkHost() && typeof window.MurekaHost.wifiState === "function" ? wifiBadgeState(true) : null,
+            helper: isApkHost() && typeof window.MurekaHost.hotspotStatus === "function" ? hotspotHelperState() : null,
+            list: list && Array.isArray(list.saved) ? list : null
+        };
+    }
+
+    // Joins a saved network by its id, through the hotspot helper. The debug
+    // log says how it went
+    function wifiJoin(id, from) {
+
+        if (!isApkHost() || typeof window.MurekaHost.wifiConnect !== "function") {
+            return;
+        }
+
+        dbgLog("Wi-Fi", "joining the saved network " + id + " " + from);
+        window.MurekaHost.wifiConnect(String(id));
+        wifiBadgeAt = 0;
+        setTimeout(publishHostSoon, 3000);
+        setTimeout(publishHostSoon, 8000);
+        setTimeout(paintWifiBadge, 3000);
+        setTimeout(paintWifiBadge, 8000);
+    }
+
     function hotspotBadgeState() {
 
         if (hotspotBadgeRead && Date.now() - hotspotBadgeAt < 3000) {
@@ -45194,6 +45428,10 @@
 
     // The bell in the header with the count of unread notifications
     let msgBadgeEl = null;
+
+    // The Wi-Fi badge in the app's header, and what it last showed
+    let wifiBadgeEl = null;
+    let wifiBadgeKey = "";
     let msgBadgeCountEl = null;
     let onlineReloadWaiting = false;
 
@@ -50710,6 +50948,12 @@
                 setTimeout(publishHostSoon, 2000);
                 setTimeout(publishHostSoon, 6000);
             }
+        } else if (cmd === "wifiConnect") {
+
+            // A saved network chosen in the web view's Wi-Fi panel
+            if (/^\d+$/.test(String(arg))) {
+                wifiJoin(Number(arg), "from the web view");
+            }
         } else if (cmd === "wireGuardSwitch") {
 
             // The web view's WireGuard badge turned the tunnel on or off. The
@@ -51363,6 +51607,7 @@
         window.__murekaHostQueue = hostQueue;
         window.__murekaHostPanel = hostPanel;
         window.__murekaHostSongMenu = hostSongMenuAsked;
+        window.__murekaHostWifi = hostWifi;
         window.__murekaHostStateParts = hostStateParts;
         window.__murekaHostSongInfo = hostSongInfo;
         window.__murekaHostSongPart = hostSongPart;
@@ -52233,6 +52478,23 @@
         });
         headerTitle.appendChild(msgBadgeEl);
         paintMsgBadge();
+
+        // The phone's Wi-Fi in the app, its bars lit by how strong it is
+        // heard, a tap shows what is known of it and the saved networks
+        if (isApkHost() && typeof window.MurekaHost.wifiState === "function") {
+
+            wifiBadgeEl = document.createElement("span");
+            wifiBadgeEl.style.cssText = "display:none;align-items:center;margin-left:6px;padding:0 5px;border:1px solid #4a4a52;"
+                + "border-radius:8px;color:#888;height:17px;box-sizing:border-box;vertical-align:middle;cursor:pointer";
+            wifiBadgeEl.addEventListener("click", function (ev) {
+
+                ev.stopPropagation();
+                openWifiHere();
+            });
+            headerTitle.appendChild(wifiBadgeEl);
+            paintWifiBadge();
+            setInterval(paintWifiBadge, 5000);
+        }
 
         // Sub line under the title, the logged in user name then the active
         // source separated by a dash, for example: EvTheFuture - All feed
@@ -61315,6 +61577,18 @@
 
         // The badge in the header
         mobilePage.appendChild(makeLabel("Badges"));
+        if (isApkHost()) {
+
+            mobilePage.appendChild(withHint(makeBoolRow("Wi-Fi badge",
+                function () { return settings.wifiBadge !== false; },
+                function (v) {
+
+                    settings.wifiBadge = v;
+                    paintWifiBadge();
+                }), "The phone's Wi-Fi in the header, its bars lit by how strong it is heard. A tap tells the network, signal,"
+                + " band and speed, and lists the networks saved in Android to join one, through the hotspot helper."));
+        }
+
         mobilePage.appendChild(withHint(onlineBadgeRow, "The red Offline badge in the header shows while there is no internet. Coming back online it turns into a green Online badge, which fades away after a few seconds or stays as long as the player is online."));
 
         // The screen stays on while music plays. This keeps it on when the
@@ -61527,6 +61801,10 @@
             const webWgRow = makeBoolRow("WireGuard badge",
                 function () { return settings.webWgBadge === true; },
                 function (v) { settings.webWgBadge = v; publishHostSoon(); });
+
+            const webWifiRow = makeBoolRow("Wi-Fi badge",
+                function () { return settings.webWifiBadge !== false; },
+                function (v) { settings.webWifiBadge = v; publishHostSoon(); });
 
             const webWhoRow = makeBoolRow("Account name",
                 function () { return settings.webWhoName !== false; },
@@ -61810,6 +62088,7 @@
             // app's web view knows them
             if (isApkHost()) {
                 webPage.appendChild(withHint(webHotspotRow, "A badge after the heat and WireGuard badges, an icon in cyan while the Android device's hotspot is on and grey while it is off, dashed when the Android device cannot tell. A tap offers to switch it."));
+                webPage.appendChild(withHint(webWifiRow, "The Android device's Wi-Fi as a badge, its bars lit by how strong it is heard. A tap tells the network, signal, band and speed, and lists the networks saved in Android to join one."));
                 webPage.appendChild(withHint(webWgRow, "A badge before the hotspot badge, a white shield ringed in red while WireGuard's tunnel is up and grey while it is down, shown once a tunnel is named under Connections. A tap offers to switch it."));
                 webPage.appendChild(withHint(webHeatRow, "How warm the Android device is, from the battery's temperature, or worse when Android says so. A tap shows the temperature and, while the hotspot is on, a button that switches it off."));
                 webPage.appendChild(withHint(heatTextRow, "The word, the word and the battery's temperature, or the temperature alone. The color follows the limits below either way."));
@@ -79231,6 +79510,99 @@
         }
     }
 
+    // The Wi-Fi badge in the app's header: bars by how strong, in the accent
+    // color while joined, grey and faint while not, struck through while
+    // Wi-Fi is off. Hidden with the badge switched off in the settings
+    function paintWifiBadge() {
+
+        if (!wifiBadgeEl) {
+            return;
+        }
+
+        const st = settings.wifiBadge !== false && !document.hidden ? wifiBadgeState() : null;
+
+        if (!st) {
+
+            wifiBadgeEl.style.display = settings.wifiBadge === false ? "none" : wifiBadgeEl.style.display;
+            return;
+        }
+
+        const lit = st.joined ? wifiArcs(st.level) : 0;
+        const key = (st.on ? "on" : "off") + (st.joined ? "j" : "") + lit;
+
+        wifiBadgeEl.style.display = "inline-flex";
+        wifiBadgeEl.title = !st.on ? "Wi-Fi is off" : st.joined ? "Wi-Fi" + (st.ssid ? " " + st.ssid : "") + ", "
+            + wifiStrength(st.rssi) + ", " + st.rssi + " dBm" : "Wi-Fi joins no network";
+
+        if (key === wifiBadgeKey) {
+            return;
+        }
+
+        wifiBadgeKey = key;
+        wifiBadgeEl.style.color = st.joined ? ACCENT : "#888";
+        wifiBadgeEl.style.borderColor = st.joined ? "rgba(72,225,235,0.45)" : "#4a4a52";
+        wifiBadgeEl.textContent = "";
+        wifiBadgeEl.appendChild(makeSvgIcon(wifiIconParts(lit, !st.on), 12));
+    }
+
+    // What is known of the phone's Wi-Fi, and its saved networks to join one
+    // of, as the hotspot helper reads them. A new scan is asked for, so
+    // Scan again shows what it found
+    function openWifiHere() {
+
+        const w = hostWifi(true);
+        const now = w.now || {};
+        const cur = w.list && w.list.current ? w.list.current : null;
+        const joinedId = cur ? cur.id : (typeof now.id === "number" ? now.id : -1);
+        const lines = [];
+        const options = [];
+
+        if (!now.on) {
+            lines.push("Wi-Fi is off.");
+        } else if (!now.joined) {
+            lines.push("Wi-Fi joins no network now.");
+        }
+
+        for (const f of wifiFacts(now.joined ? now : null, cur)) {
+            lines.push(f[0] + ": " + f[1]);
+        }
+
+        if (w.list) {
+
+            for (const n of wifiSorted(w.list.saved, joinedId)) {
+
+                // The one joined ringed, the others filled to join
+                options.push({ label: n.ssid || "Hidden network", sub: wifiNetLine(n, joinedId), ring: n.id === joinedId, fn: function () {
+
+                    if (n.id === joinedId) {
+
+                        showToast("Already joined to " + n.ssid, true);
+                        return;
+                    }
+
+                    wifiJoin(n.id, "from the app");
+                    showToast("Joining " + n.ssid, true);
+                } });
+            }
+
+            if (!w.list.saved.length) {
+                lines.push("No networks are saved in Android.");
+            }
+
+            options.push({ label: "Scan again", ring: true, fn: openWifiHere });
+        } else {
+
+            lines.push(w.helper === "old"
+                ? "The hotspot helper runs from an earlier version of the app, start it again to see the saved networks."
+                : "The hotspot helper is not running, so the saved networks cannot be read or joined.");
+            options.push({ label: "Start the hotspot helper", fn: function () {
+                startHotspotHelper(true);
+            } });
+        }
+
+        askChoices("Wi-Fi\n" + lines.join("\n"), options, null, false, true);
+    }
+
     function paintMsgBadge() {
 
         if (!msgBadgeEl) {
@@ -84946,6 +85318,35 @@
         opacity: 0.6;
     }
 
+    /* The phone's Wi-Fi, its bars lit by how strong it is heard: the accent
+       while joined, grey while not, struck through while Wi-Fi is off */
+    #wifiBadge {
+        display: none;
+        flex: 0 0 auto;
+        padding: 0.125em 0.45em;
+        border: 1px solid var(--line);
+        border-radius: 0.6em;
+        background: none;
+        color: var(--muted);
+        font: inherit;
+        font-size: 0.75em;
+        cursor: pointer;
+        font-weight: 400;
+        line-height: 1.5;
+        white-space: nowrap;
+    }
+
+    #wifiBadge.joined {
+        border-color: rgba(72, 225, 235, 0.6);
+        color: var(--accent);
+    }
+
+    #wifiBadge .ico {
+        display: block;
+        width: 1.25em;
+        height: 1.25em;
+    }
+
     /* WireGuard's tunnel, when asked for in the settings: a ring in
        WireGuard's own red round a white shield while it is up, quiet like
        the hotspot badge rather than a filled warning, grey while down */
@@ -85130,7 +85531,8 @@
     }
 
     html.phone #hotspotBadge,
-    html.phone #wgBadge {
+    html.phone #wgBadge,
+    html.phone #wifiBadge {
         font-size: 10px;
         vertical-align: 1px;
     }
@@ -88317,6 +88719,103 @@
         color: #dcdce0;
     }
 
+    .swRing.wifi {
+        box-shadow: inset 0 0 0 2px rgba(72, 225, 235, 0.6);
+        color: var(--accent);
+    }
+
+    /* The Wi-Fi panel's figures, a label and its value on each line, then
+       the saved networks, one button each */
+    .wfBox {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+    }
+
+    .wfFacts {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 6px 16px;
+        margin: 0;
+        font-size: 15px;
+    }
+
+    .wfFacts dt {
+        color: var(--muted);
+    }
+
+    .wfFacts dd {
+        margin: 0;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .wfHead {
+        color: var(--muted);
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+    }
+
+    .wfNets {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .wfNet {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 14px;
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        background: none;
+        color: var(--text);
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+    }
+
+    .wfNet .ico {
+        flex: 0 0 auto;
+        width: 22px;
+        height: 22px;
+        color: var(--muted);
+    }
+
+    .wfNet.joined {
+        border-color: rgba(72, 225, 235, 0.6);
+        cursor: default;
+    }
+
+    .wfNet.joined .ico {
+        color: var(--accent);
+    }
+
+    .wfNet:not(.joined):hover {
+        filter: brightness(1.15);
+    }
+
+    .wfNetWords {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+    }
+
+    .wfNetName {
+        font-size: 16px;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+    }
+
+    .wfNetSub {
+        color: var(--muted);
+        font-size: 13px;
+    }
+
     .swWords {
         display: flex;
         flex-direction: column;
@@ -90787,7 +91286,8 @@
     }
 
     html.phone #hotspotBadge,
-    html.phone #wgBadge {
+    html.phone #wgBadge,
+    html.phone #wifiBadge {
         padding: 0.1em 0.45em;
     }
 
@@ -91823,6 +92323,7 @@
                 <button id="batteryBadge" type="button"></button>
                 <button id="wgBadge" type="button"></button>
                 <button id="hotspotBadge" type="button"></button>
+                <button id="wifiBadge" type="button"></button>
             </span>
             <div id="status" class="marquee"></div>
         </div>
@@ -93023,6 +93524,14 @@
         minilist: { label: "List", icon: "miniList", el: "miniBtn" }
     };
     const CONTROL_ORDER = ["prev", "play", "stop", "next", "shuffle", "repeat", "published", "vocals", "rate", "sets", "night", "eq", "filters", "playlists", "toplaylist", "create", "together", "chat", "songs", "minilist"];
+
+    // The Wi-Fi icons, wifi0 to wifi3 by the bars lit, wifiOff struck
+    // through, shaped in src/shared/misc.js like the phone's own
+    for (let lit = 0; lit <= 3; lit++) {
+        ICONS["wifi" + lit] = wifiIconParts(lit, false);
+    }
+
+    ICONS.wifiOff = wifiIconParts(0, true);
 
     function icon(name) {
 
@@ -94317,6 +94826,7 @@
             onlineBadge: s.onlineBadge === "always" ? "always" : "fade",
             hotspotBadge: s.hotspotBadgeOn === true,
             wgBadge: s.wgBadgeOn === true,
+            wifiBadge: s.wifiBadgeOn !== false,
             whoName: s.whoNameOn !== false,
             listSide: s.listSide === "always" || s.listSide === "never" ? s.listSide : "auto",
             heatBadge: s.heatBadgeOn !== false,
@@ -94364,6 +94874,7 @@
         // kept before they could be set follows the phone
         s.hotspotBadgeOn = typeof look.hotspotBadge === "boolean" ? look.hotspotBadge : raw.hotspotBadgeOn === true;
         s.wgBadgeOn = typeof look.wgBadge === "boolean" ? look.wgBadge : raw.wgBadgeOn === true;
+        s.wifiBadgeOn = typeof look.wifiBadge === "boolean" ? look.wifiBadge : raw.wifiBadgeOn !== false;
         s.whoNameOn = typeof look.whoName === "boolean" ? look.whoName : raw.whoNameOn !== false;
         s.listSide = ["auto", "always", "never"].indexOf(look.listSide) !== -1 ? look.listSide
             : (raw.listSide === "always" || raw.listSide === "never" ? raw.listSide : "auto");
@@ -94669,6 +95180,7 @@
         { label: "Online badge", page: "Web view", key: "onlineBadge", kind: "select", values: ["fade", "always"] },
         { label: "Hotspot badge", page: "Web view", key: "hotspotBadge", kind: "bool" },
         { label: "WireGuard badge", page: "Web view", key: "wgBadge", kind: "bool" },
+        { label: "Wi-Fi badge", page: "Web view", key: "wifiBadge", kind: "bool" },
         { label: "Account name", page: "Web view", key: "whoName", kind: "bool" },
         { label: "Song list beside the song", page: "Web view", key: "listSide", kind: "select", values: ["auto", "always", "never"] },
         { label: "Heat badge", page: "Web view", key: "heatBadge", kind: "bool" },
@@ -95991,7 +96503,7 @@
     // BEGIN SHARED misc
     // Written by embed-webview.sh from src/shared/misc.js. Change that
     // file and run make embed, never the lines up to END SHARED misc
-    // Small helpers: the debug log's values, a percent as shown, toast times, the cover editor, the kinds of notifications, the credits, a bar for a song heard before it is taken, a slot under a row eased open and shut, the trimmer's quiet spot.
+    // Small helpers: the debug log's values, a percent as shown, toast times, the cover editor, the kinds of notifications, the credits, a bar for a song heard before it is taken, a slot under a row eased open and shut, the trimmer's quiet spot, the Wi-Fi panel's words.
     // Shared by the player and the web view's page, src/shared/misc.js,
     // inlined into both by embed-webview.sh
 
@@ -96641,6 +97153,166 @@
         return "\"" + title + "\" is not one the filters let through. Play now plays it at once,"
             + " then the queue goes on as it was. Play the set from here plays it and every other song of the set, then the"
             + " queue goes on. Play after this song puts it right after the song playing.";
+    }
+
+    // The Wi-Fi band from its frequency in MHz
+    function wifiBand(freq) {
+
+        const f = Number(freq) || 0;
+
+        if (f >= 5925) {
+            return "6 GHz";
+        }
+
+        if (f >= 4900) {
+            return "5 GHz";
+        }
+
+        return f >= 2400 ? "2.4 GHz" : "";
+    }
+
+    // How strong a Wi-Fi is heard, in a word, from its dBm
+    function wifiStrength(rssi) {
+
+        const r = Number(rssi);
+
+        if (!isFinite(r)) {
+            return "";
+        }
+
+        if (r >= -55) {
+            return "Excellent";
+        }
+
+        if (r >= -67) {
+            return "Good";
+        }
+
+        return r >= -75 ? "Fair" : "Weak";
+    }
+
+    // Android's Wi-Fi standard by its number, as Wi-Fi itself names it
+    function wifiStandardName(n) {
+
+        const names = { 1: "Older Wi-Fi", 4: "Wi-Fi 4", 5: "Wi-Fi 5", 6: "Wi-Fi 6", 7: "Wi-Fi 802.11ad", 8: "Wi-Fi 7" };
+
+        return names[Number(n)] || "";
+    }
+
+    // The arcs lit in the Wi-Fi icon, 0 to 3, from Android's level 0 to 4
+    function wifiArcs(level) {
+
+        const l = Math.max(0, Math.min(4, Number(level) || 0));
+
+        return Math.round(l * 3 / 4);
+    }
+
+    // The Wi-Fi icon's shapes: the dot and three arcs, as many lit as given
+    // and the others faint, struck through when Wi-Fi is off
+    function wifiIconParts(lit, off) {
+
+        const arcs = ["M8.53 16.11a6 6 0 0 1 6.95 0", "M5 12.55a11 11 0 0 1 14.08 0", "M1.42 9a16 16 0 0 1 21.16 0"];
+        const parts = [["line", { x1: "12", y1: "20", x2: "12.01", y2: "20" }]];
+
+        arcs.forEach(function (d, i) {
+            parts.push(["path", i < lit ? { d: d } : { d: d, opacity: "0.3" }]);
+        });
+
+        if (off) {
+            parts.push(["line", { x1: "3", y1: "3", x2: "21", y2: "21" }]);
+        }
+
+        return parts;
+    }
+
+    // The saved networks in the order shown: the one joined, those heard
+    // strongest first, then the others by name
+    function wifiSorted(list, joinedId) {
+
+        return (Array.isArray(list) ? list.slice() : []).sort(function (a, b) {
+
+            const ja = a.id === joinedId ? 1 : 0;
+            const jb = b.id === joinedId ? 1 : 0;
+            const ha = typeof a.rssi === "number" ? a.rssi : -999;
+            const hb = typeof b.rssi === "number" ? b.rssi : -999;
+
+            if (ja !== jb) {
+                return jb - ja;
+            }
+
+            if (ha !== hb) {
+                return hb - ha;
+            }
+
+            return String(a.ssid).localeCompare(String(b.ssid));
+        });
+    }
+
+    // The line under a saved network: joined, heard or not, how strong, the
+    // band and how it is locked
+    function wifiNetLine(n, joinedId) {
+
+        const parts = [];
+        const heard = typeof n.rssi === "number";
+
+        parts.push(n.id === joinedId ? "Joined" : (heard ? "In range" : "Not in range"));
+
+        if (heard) {
+
+            parts.push(wifiStrength(n.rssi) + ", " + n.rssi + " dBm");
+
+            if (wifiBand(n.freq)) {
+                parts.push(wifiBand(n.freq));
+            }
+        }
+
+        if (n.sec) {
+            parts.push(n.sec);
+        }
+
+        return parts.join(", ");
+    }
+
+    // What is known of the Wi-Fi joined, as label and value pairs. now is
+    // the phone's own reading, cur the helper's, either may be missing
+    function wifiFacts(now, cur) {
+
+        const facts = [];
+        const n = now || {};
+        const c = cur || {};
+        const rssi = typeof c.rssi === "number" ? c.rssi : n.rssi;
+        const freq = c.freq || n.freq;
+        const speed = c.speed || n.speed;
+
+        if (c.ssid || n.ssid) {
+            facts.push(["Network", c.ssid || n.ssid]);
+        }
+
+        if (typeof rssi === "number") {
+            facts.push(["Signal", wifiStrength(rssi) + ", " + rssi + " dBm"]);
+        }
+
+        if (freq) {
+            facts.push(["Band", wifiBand(freq) + ", " + freq + " MHz"]);
+        }
+
+        if (speed > 0) {
+            facts.push(["Link speed", speed + " Mbps"]);
+        }
+
+        if (wifiStandardName(c.standard)) {
+            facts.push(["Standard", wifiStandardName(c.standard)]);
+        }
+
+        if (c.ip) {
+            facts.push(["Address", c.ip]);
+        }
+
+        if (c.bssid && c.bssid !== "02:00:00:00:00:00") {
+            facts.push(["Access point", c.bssid]);
+        }
+
+        return facts;
     }
     // END SHARED misc
 
@@ -101691,7 +102363,7 @@
     // keeps no gap for it
     function syncBadges() {
 
-        const any = ["whoName", "msgBadge", "netBadge", "hotspotBadge", "wgBadge", "heatBadge", "batteryBadge"].some(function (id) {
+        const any = ["whoName", "msgBadge", "netBadge", "hotspotBadge", "wgBadge", "wifiBadge", "heatBadge", "batteryBadge"].some(function (id) {
             return $(id).style.display !== "" && $(id).style.display !== "none";
         });
 
@@ -102086,8 +102758,9 @@
 
     // The badges that can be moved, by the names the phone keeps, in the
     // order they come without one set. The account name stays first
-    const BADGES = { msg: "msgBadge", net: "netBadge", heat: "heatBadge", battery: "batteryBadge", wg: "wgBadge", hotspot: "hotspotBadge" };
-    const BADGE_ORDER = ["msg", "net", "heat", "battery", "wg", "hotspot"];
+    const BADGES = { msg: "msgBadge", net: "netBadge", heat: "heatBadge", battery: "batteryBadge", wg: "wgBadge", hotspot: "hotspotBadge",
+        wifi: "wifiBadge" };
+    const BADGE_ORDER = ["msg", "net", "heat", "battery", "wg", "hotspot", "wifi"];
 
     let badgesKey = "";
     let pendingBadges = null;
@@ -102345,7 +103018,8 @@
     // The panel for something switched on the phone: a ringed icon with how
     // it stands, a line on how this browser gets here, what it is, a note
     // when switching cuts this browser off, and the buttons at the foot.
-    // p: title, icon, ring, word, about, warn, buttons [{ label, icon, kind, fn }]
+    // p: title, icon, ring, word, about, warn, extra (an element), buttons
+    // [{ label, icon, kind, fn }]
     function openSwitchPanel(p) {
 
         const box = $("menuItems");
@@ -102395,6 +103069,11 @@
             note.className = "swNote" + (p.note.kind ? " " + p.note.kind : "");
             note.textContent = p.note.text;
             panel.appendChild(note);
+        }
+
+        // Anything more the panel shows, its own figures say
+        if (p.extra) {
+            panel.appendChild(p.extra);
         }
 
         if (p.warn) {
@@ -102592,6 +103271,252 @@
         });
     });
 
+    // The phone's Wi-Fi as the badge last said it, null while not shown
+    let wifiShown = null;
+    let wifiBadgeKey = "";
+
+    function wifiIconName(st) {
+
+        if (!st || !st.on) {
+            return "wifiOff";
+        }
+
+        return "wifi" + (st.joined ? wifiArcs(st.level) : 0);
+    }
+
+    function paintWifiBadge(s) {
+
+        const el = $("wifiBadge");
+        const st = s && s.wifiBadgeOn !== false && s.wifiBadge && typeof s.wifiBadge.on === "boolean" ? s.wifiBadge : null;
+
+        if (!el) {
+            return;
+        }
+
+        el.style.display = st ? "inline-block" : "none";
+        wifiShown = st;
+
+        if (!st) {
+            return;
+        }
+
+        const name = wifiIconName(st);
+        const label = !st.on ? "Wi-Fi is off" : st.joined
+            ? "Wi-Fi" + (st.ssid ? " " + st.ssid : "") + ", " + wifiStrength(st.rssi) + ", " + st.rssi + " dBm"
+            : "Wi-Fi joins no network";
+
+        el.title = label;
+        el.setAttribute("aria-label", label);
+
+        if (wifiBadgeKey === name + (st.joined ? "j" : "")) {
+            return;
+        }
+
+        wifiBadgeKey = name + (st.joined ? "j" : "");
+        el.className = st.joined ? "joined" : "";
+        el.textContent = "";
+        el.appendChild(icon(name));
+    }
+
+    // The open Wi-Fi panel: the box its figures and networks go in, and the
+    // timer reading them again while it stays open
+    let wifiPanel = null;
+
+    // The Wi-Fi panel: what is known of the network joined, the saved
+    // networks to join one of, read every few seconds while it is open,
+    // the first time with a new scan
+    function openWifiPanel() {
+
+        const st = wifiShown || {};
+        const box = document.createElement("div");
+        const warn = reachedVia() === "wifi"
+            ? "This browser shares the Wi-Fi with the Android device, so joining another network loses the web view until"
+                + " this browser can reach the Android device again."
+            : "";
+
+        if (wifiPanel) {
+            clearTimeout(wifiPanel.timer);
+        }
+
+        box.className = "wfBox";
+        box.textContent = "Reading the networks";
+        openSwitchPanel({
+            title: "Wi-Fi",
+            icon: wifiIconName(st),
+            ring: st.joined ? "wifi" : "",
+            word: !st.on ? "Off" : st.joined ? (st.ssid || "Joined") : "Not joined",
+            about: "The Android device's Wi-Fi. A saved network is joined the way choosing it in Android's Wi-Fi settings"
+                + " does, through the hotspot helper.",
+            warn: warn,
+            extra: box,
+            buttons: [{ label: "Scan again", icon: "refresh", kind: "", fn: function () { wifiRead(true); } }]
+        });
+        wifiPanel = { box: box, timer: 0 };
+        wifiRead(true);
+    }
+
+    function wifiRead(scan) {
+
+        const panel = wifiPanel;
+
+        if (!panel || !panel.box.isConnected) {
+
+            wifiPanel = null;
+            return;
+        }
+
+        clearTimeout(panel.timer);
+        fetchJson("/wifi" + (scan ? "?scan=1" : ""), 8000).then(function (w) {
+
+            if (wifiPanel !== panel || !panel.box.isConnected) {
+                return;
+            }
+
+            paintWifiPanel(panel, w || {});
+            panel.timer = setTimeout(function () { wifiRead(false); }, scan ? 4000 : 5000);
+        }).catch(function () {
+
+            if (wifiPanel !== panel || !panel.box.isConnected) {
+                return;
+            }
+
+            panel.box.textContent = "The Android device did not answer, trying again.";
+            panel.timer = setTimeout(function () { wifiRead(false); }, 5000);
+        });
+    }
+
+    function paintWifiPanel(panel, w) {
+
+        const box = panel.box;
+        const now = w.now || {};
+        const cur = w.list && w.list.current ? w.list.current : null;
+        const joinedId = cur ? cur.id : (typeof now.id === "number" ? now.id : -1);
+        const facts = wifiFacts(now.joined ? now : null, cur);
+
+        box.textContent = "";
+
+        if (!now.on || !now.joined) {
+
+            const p = document.createElement("p");
+
+            p.className = "swNote wait";
+            p.textContent = !now.on ? "Wi-Fi is off on the Android device." : "Wi-Fi joins no network now.";
+            box.appendChild(p);
+        }
+
+        if (facts.length) {
+
+            const dl = document.createElement("dl");
+
+            dl.className = "wfFacts";
+
+            for (const f of facts) {
+
+                const dt = document.createElement("dt");
+                const dd = document.createElement("dd");
+
+                dt.textContent = f[0];
+                dd.textContent = f[1];
+                dl.appendChild(dt);
+                dl.appendChild(dd);
+            }
+
+            box.appendChild(dl);
+        }
+
+        // Without the helper the saved networks cannot be read, so starting
+        // it is offered
+        if (!w.list) {
+
+            const p = document.createElement("p");
+            const start = document.createElement("button");
+
+            p.className = "swNote bad";
+            p.textContent = w.helper === "old"
+                ? "The hotspot helper runs from an earlier version of the app, start it again to see the saved networks."
+                : w.helper === "starting" ? "The hotspot helper is starting."
+                : "The hotspot helper is not running, so the saved networks cannot be read or joined.";
+            box.appendChild(p);
+
+            if (w.helper !== "starting") {
+
+                start.type = "button";
+                start.className = "swBtn go";
+                start.appendChild(icon("play"));
+                start.appendChild(document.createTextNode("Start the helper"));
+                start.addEventListener("click", function () {
+
+                    send("startHotspotHelper");
+                    toast("Starting the hotspot helper", "note");
+                });
+                box.appendChild(start);
+            }
+
+            return;
+        }
+
+        const head = document.createElement("div");
+        const nets = document.createElement("div");
+
+        head.className = "wfHead";
+        head.textContent = "Saved networks";
+        nets.className = "wfNets";
+        box.appendChild(head);
+
+        for (const n of wifiSorted(w.list.saved, joinedId)) {
+
+            const b = document.createElement("button");
+            const words = document.createElement("span");
+            const name = document.createElement("span");
+            const sub = document.createElement("span");
+            const joined = n.id === joinedId;
+
+            b.type = "button";
+            b.className = "wfNet" + (joined ? " joined" : "");
+            b.appendChild(icon(typeof n.rssi === "number" ? "wifi" + wifiArcs(wifiLevel(n.rssi)) : "wifi0"));
+            words.className = "wfNetWords";
+            name.className = "wfNetName";
+            name.textContent = n.ssid || "Hidden network";
+            sub.className = "wfNetSub";
+            sub.textContent = wifiNetLine(n, joinedId);
+            words.appendChild(name);
+            words.appendChild(sub);
+            b.appendChild(words);
+            b.addEventListener("click", function () {
+
+                if (joined) {
+                    return;
+                }
+
+                send("wifiConnect", n.id);
+                toast("Joining " + (n.ssid || "the network"), "note");
+            });
+            nets.appendChild(b);
+        }
+
+        if (!w.list.saved.length) {
+            nets.textContent = "No networks are saved in Android.";
+        }
+
+        box.appendChild(nets);
+    }
+
+    // Android's level of 0 to 4 for a strength heard in a scan, near enough
+    function wifiLevel(rssi) {
+
+        if (rssi >= -55) {
+            return 4;
+        }
+
+        if (rssi >= -67) {
+            return 3;
+        }
+
+        return rssi >= -78 ? 2 : (rssi >= -89 ? 1 : 0);
+    }
+
+    $("wifiBadge").addEventListener("click", openWifiPanel);
+
     // The account signed in on the phone, before the badges, unless
     // switched off for a narrow screen
     function paintWho(s) {
@@ -102737,6 +103662,7 @@
         paintNetBadge(s);
         paintHotspotBadge(s);
         paintWgBadge(s);
+        paintWifiBadge(s);
         paintMsgBadge(s);
         paintHeatBadge(s);
         paintBatteryBadge(s);

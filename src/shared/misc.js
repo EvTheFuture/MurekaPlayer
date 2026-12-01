@@ -1,4 +1,4 @@
-    // Small helpers: the debug log's values, a percent as shown, toast times, the cover editor, the kinds of notifications, the credits, a bar for a song heard before it is taken, a slot under a row eased open and shut, the trimmer's quiet spot.
+    // Small helpers: the debug log's values, a percent as shown, toast times, the cover editor, the kinds of notifications, the credits, a bar for a song heard before it is taken, a slot under a row eased open and shut, the trimmer's quiet spot, the Wi-Fi panel's words.
     // Shared by the player and the web view's page, src/shared/misc.js,
     // inlined into both by embed-webview.sh
 
@@ -648,4 +648,164 @@
         return "\"" + title + "\" is not one the filters let through. Play now plays it at once,"
             + " then the queue goes on as it was. Play the set from here plays it and every other song of the set, then the"
             + " queue goes on. Play after this song puts it right after the song playing.";
+    }
+
+    // The Wi-Fi band from its frequency in MHz
+    function wifiBand(freq) {
+
+        const f = Number(freq) || 0;
+
+        if (f >= 5925) {
+            return "6 GHz";
+        }
+
+        if (f >= 4900) {
+            return "5 GHz";
+        }
+
+        return f >= 2400 ? "2.4 GHz" : "";
+    }
+
+    // How strong a Wi-Fi is heard, in a word, from its dBm
+    function wifiStrength(rssi) {
+
+        const r = Number(rssi);
+
+        if (!isFinite(r)) {
+            return "";
+        }
+
+        if (r >= -55) {
+            return "Excellent";
+        }
+
+        if (r >= -67) {
+            return "Good";
+        }
+
+        return r >= -75 ? "Fair" : "Weak";
+    }
+
+    // Android's Wi-Fi standard by its number, as Wi-Fi itself names it
+    function wifiStandardName(n) {
+
+        const names = { 1: "Older Wi-Fi", 4: "Wi-Fi 4", 5: "Wi-Fi 5", 6: "Wi-Fi 6", 7: "Wi-Fi 802.11ad", 8: "Wi-Fi 7" };
+
+        return names[Number(n)] || "";
+    }
+
+    // The arcs lit in the Wi-Fi icon, 0 to 3, from Android's level 0 to 4
+    function wifiArcs(level) {
+
+        const l = Math.max(0, Math.min(4, Number(level) || 0));
+
+        return Math.round(l * 3 / 4);
+    }
+
+    // The Wi-Fi icon's shapes: the dot and three arcs, as many lit as given
+    // and the others faint, struck through when Wi-Fi is off
+    function wifiIconParts(lit, off) {
+
+        const arcs = ["M8.53 16.11a6 6 0 0 1 6.95 0", "M5 12.55a11 11 0 0 1 14.08 0", "M1.42 9a16 16 0 0 1 21.16 0"];
+        const parts = [["line", { x1: "12", y1: "20", x2: "12.01", y2: "20" }]];
+
+        arcs.forEach(function (d, i) {
+            parts.push(["path", i < lit ? { d: d } : { d: d, opacity: "0.3" }]);
+        });
+
+        if (off) {
+            parts.push(["line", { x1: "3", y1: "3", x2: "21", y2: "21" }]);
+        }
+
+        return parts;
+    }
+
+    // The saved networks in the order shown: the one joined, those heard
+    // strongest first, then the others by name
+    function wifiSorted(list, joinedId) {
+
+        return (Array.isArray(list) ? list.slice() : []).sort(function (a, b) {
+
+            const ja = a.id === joinedId ? 1 : 0;
+            const jb = b.id === joinedId ? 1 : 0;
+            const ha = typeof a.rssi === "number" ? a.rssi : -999;
+            const hb = typeof b.rssi === "number" ? b.rssi : -999;
+
+            if (ja !== jb) {
+                return jb - ja;
+            }
+
+            if (ha !== hb) {
+                return hb - ha;
+            }
+
+            return String(a.ssid).localeCompare(String(b.ssid));
+        });
+    }
+
+    // The line under a saved network: joined, heard or not, how strong, the
+    // band and how it is locked
+    function wifiNetLine(n, joinedId) {
+
+        const parts = [];
+        const heard = typeof n.rssi === "number";
+
+        parts.push(n.id === joinedId ? "Joined" : (heard ? "In range" : "Not in range"));
+
+        if (heard) {
+
+            parts.push(wifiStrength(n.rssi) + ", " + n.rssi + " dBm");
+
+            if (wifiBand(n.freq)) {
+                parts.push(wifiBand(n.freq));
+            }
+        }
+
+        if (n.sec) {
+            parts.push(n.sec);
+        }
+
+        return parts.join(", ");
+    }
+
+    // What is known of the Wi-Fi joined, as label and value pairs. now is
+    // the phone's own reading, cur the helper's, either may be missing
+    function wifiFacts(now, cur) {
+
+        const facts = [];
+        const n = now || {};
+        const c = cur || {};
+        const rssi = typeof c.rssi === "number" ? c.rssi : n.rssi;
+        const freq = c.freq || n.freq;
+        const speed = c.speed || n.speed;
+
+        if (c.ssid || n.ssid) {
+            facts.push(["Network", c.ssid || n.ssid]);
+        }
+
+        if (typeof rssi === "number") {
+            facts.push(["Signal", wifiStrength(rssi) + ", " + rssi + " dBm"]);
+        }
+
+        if (freq) {
+            facts.push(["Band", wifiBand(freq) + ", " + freq + " MHz"]);
+        }
+
+        if (speed > 0) {
+            facts.push(["Link speed", speed + " Mbps"]);
+        }
+
+        if (wifiStandardName(c.standard)) {
+            facts.push(["Standard", wifiStandardName(c.standard)]);
+        }
+
+        if (c.ip) {
+            facts.push(["Address", c.ip]);
+        }
+
+        if (c.bssid && c.bssid !== "02:00:00:00:00:00") {
+            facts.push(["Access point", c.bssid]);
+        }
+
+        return facts;
     }

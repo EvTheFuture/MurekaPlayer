@@ -29,6 +29,10 @@ import android.bluetooth.BluetoothManager;
 import android.content.AttributionSource;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.net.wifi.ScanResult;
+import android.net.wifi.WifiConfiguration;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
@@ -47,6 +51,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 // The hotspot helper. Not part of the running app: it runs as the
 // debugging shell with app_process, from the app's own APK. The shell may
@@ -67,6 +74,9 @@ import java.util.function.Supplier;
 // bton -> how switching Bluetooth on went
 // safevolume -> ok, or why not: Android's warning before loud music on
 //     headphones and Bluetooth taken as confirmed, as its OK does
+// wifilist [scan] -> the Wi-Fi joined and the networks saved in Android,
+//     as one line of JSON, with a new scan asked for first with scan
+// wificonnect <id> -> how joining the saved network with that id went
 // serve -> keeps running in a session of its own, so it outlives the adb
 //     session, until the phone restarts. It hands the app a Binder
 //     through the app's helper provider, and the app sends the commands
@@ -102,6 +112,11 @@ public final class HotspotHelper {
     static final int CODE_BT_ACTIVE = 8;
     static final int CODE_BT_ON = 9;
     static final int CODE_SAFE_VOLUME = 10;
+    static final int CODE_WIFI_LIST = 11;
+    static final int CODE_WIFI_CONNECT = 12;
+
+    // How long joining a saved Wi-Fi gets to be taken on by Android
+    private static final long WIFI_CONNECT_WAIT_MS = 5000;
 
     // A Bluetooth address, the only thing a Bluetooth command takes
     private static final String BT_ADDRESS = "^[0-9A-F]{2}(:[0-9A-F]{2}){5}$";
@@ -149,9 +164,9 @@ public final class HotspotHelper {
         }
     }
 
-    // The shell as the caller for Bluetooth, which from Android 12 takes the
-    // caller from the context's attribution. The system context's would
-    // name Android itself, which the shell's uid does not own
+    // The shell as the caller for Bluetooth and Wi-Fi, which from Android 12
+    // take the caller from the context's attribution. The system context's
+    // would name Android itself, which the shell's uid does not own
     private static final class BtContext extends ContextWrapper {
 
         BtContext(Context base) {
@@ -232,6 +247,14 @@ public final class HotspotHelper {
 
         if (what.startsWith("bt")) {
             return bluetooth(what.substring(2), address);
+        }
+
+        if ("wifilist".equals(what)) {
+            return wifiList("scan".equals(address));
+        }
+
+        if ("wificonnect".equals(what)) {
+            return wifiConnect(address);
         }
 
         if ("ping".equals(what)) {
@@ -321,6 +344,12 @@ public final class HotspotHelper {
                         answer = handle("off", version, "");
                     } else if (code == CODE_SAFE_VOLUME) {
                         answer = handle("safevolume", version, "");
+                    } else if (code == CODE_WIFI_LIST || code == CODE_WIFI_CONNECT) {
+
+                        // scan, or the saved network's id, comes with the call
+                        String arg = data != null ? data.readString() : null;
+
+                        answer = handle(code == CODE_WIFI_LIST ? "wifilist" : "wificonnect", version, arg == null ? "" : arg);
                     } else if (code == CODE_BT_CONNECT || code == CODE_BT_DISCONNECT || code == CODE_BT_ACTIVE
                         || code == CODE_BT_ON) {
 
@@ -1003,6 +1032,238 @@ public final class HotspotHelper {
 
         get.setAccessible(true);
         return (Context) get.invoke(at);
+    }
+
+    // Wi-Fi speaking as the shell, which may read the saved networks, the
+    // name of the one joined and what a scan found, and join one. Made the
+    // way Android makes it, the constructor taking a looper before Android 12
+    private static WifiManager wifiManager() throws Exception {
+
+        Class<?> sm = Class.forName("android.os.ServiceManager");
+        IBinder b = (IBinder) sm.getMethod("getService", String.class).invoke(null, Context.WIFI_SERVICE);
+
+        if (b == null) {
+            throw new IllegalStateException("no Wi-Fi service");
+        }
+
+        Class<?> iwm = Class.forName("android.net.wifi.IWifiManager");
+        Object service = Class.forName("android.net.wifi.IWifiManager$Stub").getMethod("asInterface", IBinder.class).invoke(null, b);
+        Context caller = new BtContext(ctx);
+
+        for (Constructor<?> make : WifiManager.class.getDeclaredConstructors()) {
+
+            Class<?>[] types = make.getParameterTypes();
+
+            if (types.length < 2 || types[0] != Context.class || types[1] != iwm) {
+                continue;
+            }
+
+            make.setAccessible(true);
+
+            if (types.length == 2) {
+                return (WifiManager) make.newInstance(caller, service);
+            }
+
+            if (types.length == 3 && types[2] == Looper.class) {
+                return (WifiManager) make.newInstance(caller, service, Looper.getMainLooper());
+            }
+        }
+
+        throw new IllegalStateException("no way to make the Wi-Fi manager");
+    }
+
+    // A name as Android keeps it, without the quotes round it
+    private static String bareSsid(String ssid) {
+
+        if (ssid == null) {
+            return "";
+        }
+
+        if (ssid.length() >= 2 && ssid.startsWith("\"") && ssid.endsWith("\"")) {
+            return ssid.substring(1, ssid.length() - 1);
+        }
+
+        return "<unknown ssid>".equals(ssid) ? "" : ssid;
+    }
+
+    // How a saved network is locked, by the kinds of keys it takes
+    private static String security(WifiConfiguration c) {
+
+        if (c.allowedKeyManagement.get(10)) {
+            return "WPA3 Enterprise";
+        }
+
+        if (c.allowedKeyManagement.get(8)) {
+            return "WPA3";
+        }
+
+        if (c.allowedKeyManagement.get(2) || c.allowedKeyManagement.get(3)) {
+            return "Enterprise";
+        }
+
+        if (c.allowedKeyManagement.get(1)) {
+            return "WPA2";
+        }
+
+        if (c.allowedKeyManagement.get(9)) {
+            return "Enhanced open";
+        }
+
+        return c.wepKeys != null && c.wepKeys[0] != null ? "WEP" : "Open";
+    }
+
+    // The Wi-Fi joined and every saved network, the strongest place each is
+    // heard at in the last scan, as one line of JSON. With scan a new scan
+    // is asked for first; what it finds comes in the next answer
+    private static String wifiList(boolean scan) throws Exception {
+
+        WifiManager wm = wifiManager();
+        JSONObject out = new JSONObject();
+        boolean on = wm.isWifiEnabled();
+
+        out.put("on", on);
+
+        if (scan && on) {
+
+            try {
+                out.put("scanning", wm.startScan());
+            } catch (Throwable t) {
+                out.put("scanning", false);
+            }
+        }
+
+        // The strongest place each name is heard at
+        JSONObject heard = new JSONObject();
+        List<ScanResult> scans = on ? wm.getScanResults() : null;
+
+        if (scans != null) {
+
+            for (ScanResult r : scans) {
+
+                String name = r.SSID == null ? "" : r.SSID;
+
+                if (name.isEmpty()) {
+                    continue;
+                }
+
+                JSONObject best = heard.optJSONObject(name);
+
+                if (best == null || best.optInt("rssi", -200) < r.level) {
+
+                    JSONObject one = new JSONObject();
+
+                    one.put("rssi", r.level);
+                    one.put("freq", r.frequency);
+                    heard.put(name, one);
+                }
+            }
+        }
+
+        WifiInfo info = on ? wm.getConnectionInfo() : null;
+        int joined = info != null ? info.getNetworkId() : -1;
+
+        if (info != null && joined != -1) {
+
+            JSONObject now = new JSONObject();
+            int ip = info.getIpAddress();
+
+            now.put("id", joined);
+            now.put("ssid", bareSsid(info.getSSID()));
+            now.put("bssid", info.getBSSID() == null ? "" : info.getBSSID());
+            now.put("rssi", info.getRssi());
+            now.put("freq", info.getFrequency());
+            now.put("speed", info.getLinkSpeed());
+
+            if (Build.VERSION.SDK_INT >= 30) {
+                now.put("standard", info.getWifiStandard());
+            }
+
+            if (ip != 0) {
+                now.put("ip", (ip & 0xff) + "." + ((ip >> 8) & 0xff) + "." + ((ip >> 16) & 0xff) + "." + ((ip >>> 24) & 0xff));
+            }
+
+            out.put("current", now);
+        }
+
+        JSONArray saved = new JSONArray();
+        Object list = WifiManager.class.getMethod("getPrivilegedConfiguredNetworks").invoke(wm);
+
+        if (list instanceof List) {
+
+            for (Object o : (List<?>) list) {
+
+                if (!(o instanceof WifiConfiguration)) {
+                    continue;
+                }
+
+                WifiConfiguration c = (WifiConfiguration) o;
+                JSONObject one = new JSONObject();
+                String name = bareSsid(c.SSID);
+                JSONObject where = heard.optJSONObject(name);
+
+                one.put("id", c.networkId);
+                one.put("ssid", name);
+                one.put("sec", security(c));
+                one.put("hidden", c.hiddenSSID);
+
+                if (where != null) {
+
+                    one.put("rssi", where.optInt("rssi"));
+                    one.put("freq", where.optInt("freq"));
+                }
+
+                saved.put(one);
+            }
+        }
+
+        out.put("saved", saved);
+
+        return out.toString();
+    }
+
+    // Joins the saved network with this id, the way choosing it in Android's
+    // Wi-Fi settings does. Android's answer is waited for a few seconds
+    private static String wifiConnect(String idText) throws Exception {
+
+        int id;
+
+        try {
+            id = Integer.parseInt(idText.trim());
+        } catch (NumberFormatException e) {
+            return "not a network id: " + idText;
+        }
+
+        WifiManager wm = wifiManager();
+
+        if (!wm.isWifiEnabled()) {
+            return "Wi-Fi is off";
+        }
+
+        final CountDownLatch done = new CountDownLatch(1);
+        final String[] how = new String[] { "asked, Android did not answer yet" };
+        Class<?> listener = Class.forName("android.net.wifi.WifiManager$ActionListener");
+        Object answer = Proxy.newProxyInstance(listener.getClassLoader(), new Class<?>[] { listener }, new InvocationHandler() {
+            @Override
+            public Object invoke(Object proxy, Method m, Object[] args) {
+
+                if ("onSuccess".equals(m.getName())) {
+
+                    how[0] = "ok";
+                    done.countDown();
+                } else if ("onFailure".equals(m.getName())) {
+
+                    how[0] = "refused, reason " + (args != null && args.length > 0 ? args[0] : "not given");
+                    done.countDown();
+                }
+
+                return null;
+            }
+        });
+
+        WifiManager.class.getMethod("connect", int.class, listener).invoke(wm, id, answer);
+        done.await(WIFI_CONNECT_WAIT_MS, TimeUnit.MILLISECONDS);
+
+        return how[0];
     }
 
     // The hotspot's state as Wi-Fi reports it

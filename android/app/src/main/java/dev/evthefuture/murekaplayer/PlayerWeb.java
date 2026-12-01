@@ -1356,6 +1356,63 @@ final class PlayerWeb {
             }
         }
 
+        // The Wi-Fi the phone has joined, for the Wi-Fi badge, a line of
+        // JSON, see WifiNow
+        @JavascriptInterface
+        public String wifiState() {
+
+            if (!onMureka || appContext == null) {
+                return "";
+            }
+
+            return WifiNow.state(appContext);
+        }
+
+        // The Wi-Fi joined and the networks saved in Android, as the hotspot
+        // helper reads them, for the Wi-Fi panel. With "1" a new scan is
+        // asked for. Empty without a running helper
+        @JavascriptInterface
+        public String wifiNetworks(String scan) {
+
+            if (!onMureka || appContext == null) {
+                return "";
+            }
+
+            String json = Hotspot.wifiList(appContext, "1".equals(scan));
+
+            WifiNow.noteList(json);
+
+            return json == null ? "" : json;
+        }
+
+        // Joins the saved network with this id, through the hotspot helper.
+        // It may wait for Android a few seconds, so it is done aside, and the
+        // debug log says how it went
+        @JavascriptInterface
+        public void wifiConnect(String id) {
+
+            if (!onMureka || appContext == null) {
+                return;
+            }
+
+            final int netId;
+
+            try {
+                netId = Integer.parseInt(id);
+            } catch (NumberFormatException e) {
+                return;
+            }
+
+            final Context c = appContext;
+
+            new Thread(() -> {
+
+                String answer = Hotspot.wifiConnect(c, netId);
+
+                Hub.note("Wi-Fi", "joining the saved network " + netId + ": " + answer);
+            }, "wifi-connect").start();
+        }
+
         // Whether the phone reaches the internet now
         @JavascriptInterface
         public boolean online() {

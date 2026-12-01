@@ -690,6 +690,39 @@ final class Hotspot {
         return answer == null || answer.isEmpty() ? "the helper did not answer" : answer;
     }
 
+    // The Wi-Fi joined and the saved networks, as the running helper reads
+    // them, a line of JSON, or null without a running helper of this
+    // version. Read often while the Wi-Fi panel is open, so never over
+    // wireless debugging. Not on the main thread
+    static String wifiList(Context c, boolean scan) {
+
+        IBinder b = helperBinder;
+
+        if (b == null || !b.isBinderAlive() || "old".equals(helper(c))) {
+            return null;
+        }
+
+        return ask(b, HotspotHelper.CODE_WIFI_LIST, scan ? "scan" : "");
+    }
+
+    // Joins the saved network with this id, through the running helper when
+    // there is one, else over wireless debugging. Not on the main thread
+    static String wifiConnect(Context c, int id) {
+
+        IBinder b = helperBinder;
+        String answer = null;
+
+        if (b != null && b.isBinderAlive() && !"old".equals(helper(c))) {
+            answer = ask(b, HotspotHelper.CODE_WIFI_CONNECT, String.valueOf(id));
+        }
+
+        if (answer == null) {
+            answer = HelperStart.once(c, "wificonnect " + id);
+        }
+
+        return answer == null || answer.isEmpty() ? "the helper did not answer" : answer;
+    }
+
     // Android's warning before loud music taken as confirmed, through the
     // running helper when there is one, else, when asked for, over wireless
     // debugging. Not on the main thread. ok, or why not

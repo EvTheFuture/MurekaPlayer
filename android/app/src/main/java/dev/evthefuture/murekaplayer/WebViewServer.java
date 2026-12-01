@@ -1197,6 +1197,11 @@ final class WebViewServer {
                 // The playing song's waveforms and lyrics, read apart from
                 // the state, which goes out every second without them
                 sendCall(out, "__murekaHostStateParts", "null");
+            } else if ("GET".equals(method) && "/wifi".equals(path)) {
+
+                // The phone's Wi-Fi and its saved networks for the Wi-Fi
+                // panel, with scan=1 a new scan asked for
+                sendCall(out, "__murekaHostWifi", "1".equals(param(query, "scan")) ? "true" : "false");
             } else if ("GET".equals(method) && "/menu".equals(path)) {
 
                 // What the long press menu offers for one song, the id goes
