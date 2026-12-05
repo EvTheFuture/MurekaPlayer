@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.418";
+    const VERSION = "2.0.1.419";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -32561,7 +32561,8 @@
 
     // Position a floating dropdown just under an anchor, spanning the panel width
     // Fixed positioning keeps it above the player without reflowing the content
-    // Everything is clamped to the viewport so the dropdown never runs off screen
+    // Everything is kept in the part of the screen shown, above the anchor
+    // when it does not fit under it, so it never goes under a browser's bar
     function placePopupUnder(popup, anchorEl) {
 
         const margin = 8;
@@ -32592,26 +32593,45 @@
             left = margin;
         }
 
-        // Sit just under the anchor, clamped to the viewport height
-        let top = ar.bottom + 4;
-        const maxTop = vh - 60;
+        // The part of the screen really shown: on iOS Safari the bottom bar
+        // can cover the page, and visualViewport leaves it out
+        const vv = window.visualViewport;
+        const seenTop = vv ? vv.offsetTop : 0;
+        const seenBottom = vv ? vv.offsetTop + vv.height : vh;
 
-        if (top > maxTop) {
-            top = maxTop;
-        }
-
-        // A folded bar dragged low opens its menu above it when it would not
-        // fit under it
+        // Measured at its full height, with nothing that shrinks the rows
         popup.style.width = width + "px";
+        popup.style.maxHeight = "";
+        popup.style.overflowY = "";
+
+        for (const child of popup.children) {
+            child.style.flexShrink = "0";
+        }
 
         const h = popup.offsetHeight;
+        const below = seenBottom - margin - (ar.bottom + 4);
+        const above = ar.top - 4 - (seenTop + margin);
+        let top = ar.bottom + 4;
 
-        if (phoneBar && ar.bottom + 4 + h > vh - margin && ar.top - 4 - h >= margin) {
-            top = pr.top - 4 - h;
+        // Under the anchor when it fits there, above it when only that fits,
+        // else on the side with the most room, scrolling inside
+        if (h > below && (h <= above || above > below)) {
+
+            const room = Math.min(h, above);
+
+            top = ar.top - 4 - room;
+
+            if (room < h) {
+                popup.style.maxHeight = room + "px";
+                popup.style.overflowY = "auto";
+            }
+        } else if (h > below) {
+            popup.style.maxHeight = Math.max(60, below) + "px";
+            popup.style.overflowY = "auto";
         }
 
-        if (top < 4) {
-            top = 4;
+        if (top < seenTop + 4) {
+            top = seenTop + 4;
         }
 
         popup.style.left = left + "px";
@@ -54452,8 +54472,19 @@
         document.addEventListener("click", closeDropdowns);
 
         // Scrolling or resizing would leave a dropdown floating in the wrong
-        // spot, so close it instead of trying to follow
-        window.addEventListener("scroll", closeDropdowns, true);
+        // spot, so close it instead of trying to follow. A dropdown too tall
+        // for the screen scrolls inside, and that keeps it open
+        window.addEventListener("scroll", function (ev) {
+
+            const t = ev.target;
+
+            if (t && t.nodeType === 1 && ((viewMenuEl && viewMenuEl.contains(t))
+                || (actionsWrapEl && actionsWrapEl.contains(t)))) {
+                return;
+            }
+
+            closeDropdowns();
+        }, true);
         window.addEventListener("resize", closeDropdowns);
 
         // Shuffle and repeat start from the remembered state of the last session

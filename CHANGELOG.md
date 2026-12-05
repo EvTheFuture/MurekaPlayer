@@ -4,6 +4,11 @@
 
 In development.
 
+- **View menu on screen.** The list's view and filter menu on the phone
+  opens above its bar when it does not fit under it, measured against the
+  part of the screen really shown, so it no longer goes under Safari's
+  bottom bar. A menu too tall for either side scrolls inside and stays
+  open while scrolled.
 - **Playlists.** Mureka's own playlists, so they show on mureka.ai and on
   every device, can now be made and changed in the player, on the phone
   and in the web view alike:
