@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.416";
+    const VERSION = "2.0.1.417";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -2423,6 +2423,12 @@
     // them when they are ready, for a few hours
     const pendingSongs = new Map();
     const pendingPlay = new Map();
+
+    // Songs asked to play together, all new when ready: the first of them
+    // ready plays at once, the tapped one first when ready together, and
+    // the others follow it, each once it is ready
+    const allNowGroup = new Set();
+    let allNowLead = "";
     const PENDING_POLL_MS = 5000;
     const PENDING_PLAY_KEY = "mureka_pending_play";
     const PENDING_PLAY_KEEP_MS = 3 * 3600 * 1000;
@@ -28359,8 +28365,15 @@
         const done = [];
         const afters = [];
         let wanted = null;
+        let wantedOfAll = false;
 
-        for (const id of Array.from(pendingSongs.keys())) {
+        // The song tapped for all new when ready first, so it plays first
+        // when ready together with others of them
+        const ids = Array.from(pendingSongs.keys()).sort(function (a, b) {
+            return (b === allNowLead ? 1 : 0) - (a === allNowLead ? 1 : 0);
+        });
+
+        for (const id of ids) {
 
             const song = byId.get(id);
 
@@ -28373,6 +28386,7 @@
             done.push(song);
 
             const how = pendingPlay.get(id);
+            const ofAll = allNowGroup.delete(id);
 
             pendingPlay.delete(id);
 
@@ -28383,7 +28397,9 @@
             if (how === "after") {
                 afters.push(song);
             } else if (how === "now" && wanted === null) {
+
                 wanted = song;
+                wantedOfAll = ofAll;
             } else if (how === "now") {
 
                 // A second one asked to play at once, ready together with
@@ -28396,17 +28412,23 @@
             }
         }
 
+        if (allNowGroup.size === 0) {
+            allNowLead = "";
+        }
+
         if (done.length === 0) {
             return;
         }
 
         // The other song of the same generation asked to play at once, not
-        // ready yet, plays after this one rather than cutting it off
-        if (wanted !== null && wanted.feed_id) {
+        // ready yet, plays after this one rather than cutting it off, as
+        // do the others asked for with it as all new when ready
+        if (wanted !== null) {
 
             for (const [id, entry] of pendingSongs.entries()) {
 
-                if (pendingPlay.get(id) === "now" && String(entry.song.feed_id) === String(wanted.feed_id)) {
+                if (pendingPlay.get(id) === "now" && (wantedOfAll && allNowGroup.has(id)
+                    || wanted.feed_id && String(entry.song.feed_id) === String(wanted.feed_id))) {
 
                     pendingPlay.set(id, "after");
 
@@ -28414,7 +28436,8 @@
                         afterChain.push(id);
                     }
 
-                    dbgLog("Song", "ready together with " + (wanted.title || "Untitled") + ", the other one plays after it");
+                    dbgLog("Song", (entry.song.title || "Untitled") + ", still generating, plays after " + (wanted.title || "Untitled")
+                        + " once it is ready");
                 }
             }
         }
@@ -28689,9 +28712,13 @@
             } }
         ];
 
-        // With more than one being generated, all of them can follow
+        // With more than one being generated, all of them can play: at
+        // once as they are ready, or after the playing song
         if (pendingCount() > 1) {
 
+            options.push({ label: "Play all new when ready", fn: function () {
+                playWhenReady(id, "allNow");
+            } });
             options.push({ label: "Play all new after the playing song", ring: true, fn: function () {
                 playWhenReady(id, "all");
             } });
@@ -28797,6 +28824,7 @@
         }
 
         pendingPlay.delete(key);
+        allNowGroup.delete(key);
 
         const inChain = afterChain.indexOf(key);
 
@@ -28815,7 +28843,9 @@
     // "now", the default, starts it and the queue goes on from it in the
     // list. "after" waits for the playing song to end, put in to play next.
     // "all" does that for it and then every other song still generating,
-    // in the order the list shows them
+    // in the order the list shows them. "allNow" plays them all as they are
+    // ready, the first ready at once, the one tapped first when ready
+    // together, the others after it
     function playWhenReady(id, how) {
 
         const key = String(id);
@@ -28824,7 +28854,51 @@
             return;
         }
 
-        const mode = how === "after" || how === "all" ? how : "now";
+        const mode = how === "after" || how === "all" || how === "allNow" ? how : "now";
+
+        if (mode === "allNow") {
+
+            // Ready already, it plays and the others follow as they come
+            if (!pendingSongs.has(key)) {
+
+                playWhenReady(key, "all");
+                return;
+            }
+
+            const keys = [key];
+
+            for (const s of pendingList()) {
+
+                const k = String(s.song_id);
+
+                if (keys.indexOf(k) === -1 && pendingSongs.has(k)) {
+                    keys.push(k);
+                }
+            }
+
+            for (const k of keys) {
+
+                const inChain = afterChain.indexOf(k);
+
+                if (inChain !== -1) {
+                    afterChain.splice(inChain, 1);
+                }
+
+                pendingPlay.set(k, "now");
+                allNowGroup.add(k);
+            }
+
+            allNowLead = key;
+            pendingStamp += 1;
+            primeAudio();
+            saveQueue();
+            renderList();
+            publishHostSoon();
+            dbgLog("Song", keys.length + " songs still generating play as they are ready, the first ready at once");
+            showToast(keys.length === 1 ? "Plays as soon as it is ready"
+                : keys.length + " new songs play as they are ready, the first one at once", true);
+            return;
+        }
 
         if (mode === "now") {
 
@@ -51401,7 +51475,7 @@
             if (arg && typeof arg === "object" && arg.cancel === true) {
                 cancelWhenReady(arg.id);
             } else if (arg && typeof arg === "object") {
-                playWhenReady(arg.id, arg.all === true ? "all" : (arg.after === true ? "after" : "now"));
+                playWhenReady(arg.id, arg.all === true ? (arg.after === false ? "allNow" : "all") : (arg.after === true ? "after" : "now"));
             } else {
                 playWhenReady(arg);
             }
@@ -110369,9 +110443,17 @@
                 } }
             ];
 
-            // With more than one being generated, all of them can follow
+            // With more than one being generated, all of them can play: at
+            // once as they are ready, or after the playing song
             if (state && Number(state.pendingCount) > 1) {
 
+                choices.push({ icon: "play", label: "Play all new when ready", cls: "tall", fn: function () {
+
+                    closeSongMenu();
+                    send("playWhenReady", { id: song.id, after: false, all: true }).then(function () {
+                        toast("The new songs play as they are ready, the first one at once", "ok");
+                    });
+                } });
                 choices.push({ icon: "listPlusTop", label: "Play all new after the playing song", cls: "inset tall", fn: function () {
 
                     closeSongMenu();

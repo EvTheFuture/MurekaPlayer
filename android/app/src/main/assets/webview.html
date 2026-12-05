@@ -25795,9 +25795,17 @@
                 } }
             ];
 
-            // With more than one being generated, all of them can follow
+            // With more than one being generated, all of them can play: at
+            // once as they are ready, or after the playing song
             if (state && Number(state.pendingCount) > 1) {
 
+                choices.push({ icon: "play", label: "Play all new when ready", cls: "tall", fn: function () {
+
+                    closeSongMenu();
+                    send("playWhenReady", { id: song.id, after: false, all: true }).then(function () {
+                        toast("The new songs play as they are ready, the first one at once", "ok");
+                    });
+                } });
                 choices.push({ icon: "listPlusTop", label: "Play all new after the playing song", cls: "inset tall", fn: function () {
 
                     closeSongMenu();
