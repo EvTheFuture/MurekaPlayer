@@ -8295,6 +8295,7 @@
             <span id="bpmScale">
                 <button class="chip" id="bpmHalf" type="button" title="Half the tempo">Half</button>
                 <button class="chip" id="bpmDouble" type="button" title="Double the tempo">Double</button>
+                <button class="chip" id="bpmSong" type="button" title="The tempo worked out from the song"></button>
             </span>
             <button class="chip" id="bpmSave" type="button">Save</button>
             <button class="chip" id="bpmClear" type="button">Clear</button>
@@ -42471,6 +42472,14 @@
         // Mureka gave the song one
         $("bpmClear").style.display = m.manualBpm ? "" : "none";
         $("bpmClear").textContent = m.murekaBpm > 0 ? "Use Mureka's, " + m.murekaBpm : "Clear";
+
+        // The tempo worked out from the song, for when Mureka's is wrong.
+        // Put in the field, saved with Save
+        const own = m.songBpm > 0 && m.songBpm !== m.bpm ? m.songBpm : 0;
+
+        $("bpmSong").style.display = own > 0 ? "" : "none";
+        $("bpmSong").textContent = own > 0 ? "From the song, " + own : "";
+        $("bpmSong").dataset.bpm = String(own);
         $("bpmRow").style.display = "flex";
         $("bpmInput").focus();
     }
@@ -42601,6 +42610,15 @@
 
     $("bpmDouble").addEventListener("click", function () {
         bpmScale(2);
+    });
+
+    $("bpmSong").addEventListener("click", function () {
+
+        const own = Number($("bpmSong").dataset.bpm);
+
+        if (own > 0) {
+            $("bpmInput").value = String(own);
+        }
     });
 
     $("bpmClear").addEventListener("click", function () {

@@ -4,6 +4,10 @@
 
 In development.
 
+- **BPM from the song.** Setting a song's BPM, on the phone and in the
+  web view, offers "From the song, N" with the tempo worked out from the
+  song when it differs from the one in use, for when Mureka's is wrong.
+  It puts the tempo in the field, kept with Save.
 - **View menu on screen.** The list's view and filter menu on the phone
   opens above its bar when it does not fit under it, measured against the
   part of the screen really shown, so it no longer goes under Safari's

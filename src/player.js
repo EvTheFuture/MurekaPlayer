@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.419";
+    const VERSION = "2.0.1.420";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -6235,6 +6235,15 @@
         return t && t.sure >= TEMPO_SURE ? Math.round(t.bpm) : 0;
     }
 
+    // The tempo worked out from the song in whole beats however sure it
+    // was, 0 when not worked out, offered when a tempo is set by hand
+    function songTempoAny(song) {
+
+        const t = detectedBpm.get(String(song.song_id));
+
+        return t && t.bpm > 0 ? Math.round(t.bpm) : 0;
+    }
+
     // Mureka's tempo for the song, 0 when it gave none
     function murekaBpm(song) {
 
@@ -6318,12 +6327,25 @@
             };
         };
 
-        askText("BPM for " + (song.title || "Untitled"), current > 0 ? String(current) : "", "Save", function (answer) {
-            setManualBpmText(song, String(answer));
-        }, clear, "numeric", [
+        const tools = [
             { label: "Half", fn: scale(0.5) },
             { label: "Double", fn: scale(2) }
-        ]);
+        ];
+
+        // The tempo worked out from the song, for when Mureka's is wrong.
+        // Put in the field, saved with Save
+        const own = songTempoAny(song);
+
+        if (own > 0 && own !== current) {
+
+            tools.push({ label: "From the song, " + own, ownRow: true, fn: function (field) {
+                field.value = String(own);
+            } });
+        }
+
+        askText("BPM for " + (song.title || "Untitled"), current > 0 ? String(current) : "", "Save", function (answer) {
+            setManualBpmText(song, String(answer));
+        }, clear, "numeric", tools);
     }
 
     // Keep a typed tempo, or clear the hand entered one when the text is
@@ -33291,14 +33313,20 @@
         card.appendChild(head);
         card.appendChild(field);
 
-        // The helpers under the field, ringed, apart from the answers
+        // The helpers under the field, ringed, apart from the answers. One
+        // with ownRow set has a row of its own
         if (Array.isArray(tools) && tools.length > 0) {
 
-            const toolRow = document.createElement("div");
-
-            toolRow.className = "mp-ui-ask-row";
+            let toolRow = null;
 
             for (const t of tools) {
+
+                if (!toolRow || t.ownRow) {
+
+                    toolRow = document.createElement("div");
+                    toolRow.className = "mp-ui-ask-row";
+                    card.appendChild(toolRow);
+                }
 
                 const b = uiBtn(t.label, function () {
                     t.fn(field);
@@ -33307,8 +33335,6 @@
                 b.classList.add("ring");
                 toolRow.appendChild(b);
             }
-
-            card.appendChild(toolRow);
         }
 
         card.appendChild(row);
@@ -44895,6 +44921,7 @@
             canSetBpm: true,
             manualBpm: hasManualBpm(song),
             murekaBpm: Number(song.bpm) > 0 ? Number(song.bpm) : 0,
+            songBpm: songTempoAny(song),
             published: song.publish_state === 1,
             remix: remixState(song),
             copyOnPublish: settings.copyLinkOnPublish !== false,
@@ -92974,6 +93001,7 @@
             <span id="bpmScale">
                 <button class="chip" id="bpmHalf" type="button" title="Half the tempo">Half</button>
                 <button class="chip" id="bpmDouble" type="button" title="Double the tempo">Double</button>
+                <button class="chip" id="bpmSong" type="button" title="The tempo worked out from the song"></button>
             </span>
             <button class="chip" id="bpmSave" type="button">Save</button>
             <button class="chip" id="bpmClear" type="button">Clear</button>
@@ -127150,6 +127178,14 @@
         // Mureka gave the song one
         $("bpmClear").style.display = m.manualBpm ? "" : "none";
         $("bpmClear").textContent = m.murekaBpm > 0 ? "Use Mureka's, " + m.murekaBpm : "Clear";
+
+        // The tempo worked out from the song, for when Mureka's is wrong.
+        // Put in the field, saved with Save
+        const own = m.songBpm > 0 && m.songBpm !== m.bpm ? m.songBpm : 0;
+
+        $("bpmSong").style.display = own > 0 ? "" : "none";
+        $("bpmSong").textContent = own > 0 ? "From the song, " + own : "";
+        $("bpmSong").dataset.bpm = String(own);
         $("bpmRow").style.display = "flex";
         $("bpmInput").focus();
     }
@@ -127280,6 +127316,15 @@
 
     $("bpmDouble").addEventListener("click", function () {
         bpmScale(2);
+    });
+
+    $("bpmSong").addEventListener("click", function () {
+
+        const own = Number($("bpmSong").dataset.bpm);
+
+        if (own > 0) {
+            $("bpmInput").value = String(own);
+        }
     });
 
     $("bpmClear").addEventListener("click", function () {
