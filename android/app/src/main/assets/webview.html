@@ -1840,6 +1840,22 @@
         justify-content: flex-end;
     }
 
+    /* On a phone the form as wide as it can be and the buttons a little
+       smaller, three across as in the mobile player */
+    html.phone #crPop #crBox {
+        width: calc(100vw - 12px);
+    }
+
+    html.phone #crPop .crCard {
+        padding: 10px;
+    }
+
+    html.phone #crPop .plEdActs.crEven > .chip {
+        padding-left: 4px;
+        padding-right: 4px;
+        font-size: 13px;
+    }
+
     /* Each as wide as the row's measure gives, see crEvenFit; until it is
        measured, sharing the row */
     .plEdActs.crEven > .chip {
@@ -39311,9 +39327,14 @@
 
     function crEvenFit(row) {
 
-        const room = row.clientWidth;
+        // The room to the fraction of a pixel, less one: clientWidth rounds,
+        // and a row half a pixel narrower than measured put each button on
+        // a line of its own, at half the width, at the right
+        const cs = getComputedStyle(row);
+        const room = Math.floor(row.getBoundingClientRect().width - (parseFloat(cs.paddingLeft) || 0)
+            - (parseFloat(cs.paddingRight) || 0) - (parseFloat(cs.borderLeftWidth) || 0) - (parseFloat(cs.borderRightWidth) || 0)) - 1;
 
-        if (!room) {
+        if (room <= 0) {
             return;
         }
 
@@ -39342,8 +39363,12 @@
         // there are, all as wide as share the row; a last row with fewer
         // keeps that width, at the right
         const gap = parseFloat(getComputedStyle(row).columnGap) || 8;
-        const least = Math.max(widest, isPhone() ? 140 : 170);
-        const across = Math.max(1, Math.min(shown.length, Math.floor((room + gap) / (Math.min(room, least) + gap))));
+        const least = Math.max(widest, isPhone() ? 96 : 170);
+        const fits = Math.max(1, Math.min(shown.length, Math.floor((room + gap) / (Math.min(room, least) + gap))));
+
+        // The rows evened out: four that fit three across go two and two,
+        // as in the mobile player, not three and one alone
+        const across = Math.ceil(shown.length / Math.ceil(shown.length / fits));
         const each = Math.floor((room - gap * (across - 1)) / across);
 
         for (const b of shown) {
