@@ -932,3 +932,16 @@
             ? "Heard in the last scan. Its access points are listed once the hotspot helper is started again."
             : "Not heard in the last scan.";
     }
+
+    // The time of a debug log line as the clock on the wall says it, the
+    // month and day first: 12-05 03:14:07.25
+    function logStamp() {
+
+        const d = new Date();
+        const two = function (n) {
+            return String(n).padStart(2, "0");
+        };
+
+        return two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes()) + ":"
+            + two(d.getSeconds()) + "." + two(Math.floor(d.getMilliseconds() / 10));
+    }

@@ -51,6 +51,13 @@ final class SysVolume {
     private static final String VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION";
     private static final long CHECK_MS = 3000;
 
+    // The volume written to the debug log as each step changes, whoever
+    // changed it, and every ten minutes as it stands
+    private static final long LOG_EVERY_MS = 10 * 60 * 1000L;
+    private static int loggedLevel = -1;
+    private static int loggedMax = -1;
+    private static long loggedAt = 0;
+
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     // Android's own media volume curve, the step in percent of the highest
@@ -318,6 +325,8 @@ final class SysVolume {
             int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
             boolean moved = refreshOutput();
 
+            logLevel(level, max);
+
             // Another output: the level kept goes on there, and a step it
             // brings with it a moment later is put back too. A step that
             // came just before the output showed was the output's as well
@@ -386,6 +395,31 @@ final class SysVolume {
         } catch (RuntimeException e) {
             // No audio service just now, the next check tries again
         }
+    }
+
+    // Android's media volume in the debug log: each change of its step,
+    // whoever made it, the step before beside it, and every ten minutes as
+    // it stands, with the finer level and the player's own sound when more
+    // steps are on, and the output it goes to
+    private static void logLevel(int level, int max) {
+
+        long now = SystemClock.elapsedRealtime();
+        boolean changed = level != loggedLevel || max != loggedMax;
+
+        if (!changed && now - loggedAt < LOG_EVERY_MS) {
+            return;
+        }
+
+        String was = changed && loggedLevel >= 0 ? ", was step " + loggedLevel : "";
+        String fine = fineOn && finePct >= 0
+            ? ", more steps at " + Math.round(finePct * 10) / 10f + "%, the player's own sound at " + Math.round(fineGain * 1000) / 10f + "%"
+            : "";
+
+        loggedLevel = level;
+        loggedMax = max;
+        loggedAt = now;
+        Hub.note("Volume", (changed ? "Android's media volume now step " : "Android's media volume still step ") + level + " of " + max
+            + " (" + (max > 0 ? Math.round(level * 1000f / max) / 10f : 0) + "% of its steps)" + was + fine + ", on " + outputKey());
     }
 
     // More steps on or off, at a level in percent. Off, the player plays at

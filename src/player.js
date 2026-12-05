@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.415";
+    const VERSION = "2.0.1.416";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -16151,6 +16151,19 @@
         return typeof n.rssi === "number"
             ? "Heard in the last scan. Its access points are listed once the hotspot helper is started again."
             : "Not heard in the last scan.";
+    }
+
+    // The time of a debug log line as the clock on the wall says it, the
+    // month and day first: 12-05 03:14:07.25
+    function logStamp() {
+
+        const d = new Date();
+        const two = function (n) {
+            return String(n).padStart(2, "0");
+        };
+
+        return two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes()) + ":"
+            + two(d.getSeconds()) + "." + two(Math.floor(d.getMilliseconds() / 10));
     }
     // END SHARED misc
 
@@ -55103,7 +55116,7 @@
             return;
         }
 
-        debugLog.push(dbgTime() + " " + kind + " " + text);
+        debugLog.push(logStamp() + " " + kind + " " + text);
 
         while (debugLog.length > DEBUG_LOG_KEEP) {
             debugLog.shift();
@@ -97005,7 +97018,6 @@
     const DEBUG_LOG_KEEP = 300;
     const DEBUG_LOG_SHOW = 80;
     const debugLog = [];
-    const debugStarted = Date.now();
     let debugOn = false;
 
     // When the cross turned the overlay off here, so a state the phone sent
@@ -97971,6 +97983,19 @@
         return typeof n.rssi === "number"
             ? "Heard in the last scan. Its access points are listed once the hotspot helper is started again."
             : "Not heard in the last scan.";
+    }
+
+    // The time of a debug log line as the clock on the wall says it, the
+    // month and day first: 12-05 03:14:07.25
+    function logStamp() {
+
+        const d = new Date();
+        const two = function (n) {
+            return String(n).padStart(2, "0");
+        };
+
+        return two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes()) + ":"
+            + two(d.getSeconds()) + "." + two(Math.floor(d.getMilliseconds() / 10));
     }
     // END SHARED misc
 
@@ -102070,7 +102095,7 @@
             return;
         }
 
-        debugLog.push(((Date.now() - debugStarted) / 1000).toFixed(2) + " " + kind + " " + text);
+        debugLog.push(logStamp() + " " + kind + " " + text);
 
         while (debugLog.length > DEBUG_LOG_KEEP) {
             debugLog.shift();
@@ -133730,6 +133755,12 @@
         }
 
         dbgLog("Memory", parts.join(", "));
+
+        // The player's own sound beside it, the volume of its music element:
+        // Android's steps are logged by the app as they change
+        if (audio) {
+            dbgLog("Volume", "the player's own sound at " + Math.round(audio.volume * 1000) / 10 + "%" + (audio.muted ? ", muted" : ""));
+        }
     }
 
     // The bookmarklet runs after load, so build now, otherwise wait for the body
