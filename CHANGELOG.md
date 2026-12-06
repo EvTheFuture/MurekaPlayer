@@ -4,6 +4,10 @@
 
 In development.
 
+- **Create note folds.** In the web view the note under the Create title,
+  what Mureka is making and where it goes, is folded to one line with a
+  ▾ when it is longer, and a tap shows all of it. A note about something
+  that went wrong opens at once.
 - **BPM from the song.** Setting a song's BPM, on the phone and in the
   web view, offers "From the song, N" with the tempo worked out from the
   song when it differs from the one in use, for when Mureka's is wrong.

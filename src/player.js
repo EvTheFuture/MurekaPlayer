@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.420";
+    const VERSION = "2.0.1.421";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -86441,6 +86441,33 @@
         color: #ff8a8a;
     }
 
+    /* Folded to one line under the title, a tap shows all of it, so a long
+       note does not take the form's room */
+    #crStatus.fold {
+        flex: 0 0 auto;
+        position: relative;
+        cursor: pointer;
+        padding-right: 1.6em;
+    }
+
+    #crStatus.fold:not(.open) {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    #crStatus.fold::after {
+        content: "\25BE";
+        position: absolute;
+        right: 0.2em;
+        top: 0;
+        color: var(--accent);
+    }
+
+    #crStatus.fold.open::after {
+        content: "\25B4";
+    }
+
     /* A turning ring before the words while the phone asks Mureka */
     #crStatus.wait::before {
         content: "";
@@ -124624,6 +124651,43 @@
     // The form as the phone last told it, and this browser sending a song
     // to the phone: {text, share}, null while not
     let crLastState = null;
+    // The note under the Create title, folded to its first line when it
+    // takes more. A new note starts folded, one that went wrong open
+    function paintCrStatus(text, bad) {
+
+        const el = $("crStatus");
+
+        if (el.textContent === text && el.classList.contains("bad") === bad) {
+            return;
+        }
+
+        el.textContent = text;
+        el.style.display = text ? "block" : "none";
+        el.classList.toggle("bad", bad);
+        el.classList.remove("open");
+        el.classList.add("fold");
+
+        // Kept folded only when one line does not hold it all, guessed from
+        // the words while the Create page is not shown
+        const long = el.clientWidth > 0 ? el.scrollWidth > el.clientWidth + 1
+            : text.indexOf("\n") >= 0 || text.length > 50;
+
+        if (!text || !long) {
+            el.classList.remove("fold");
+        } else if (bad) {
+            el.classList.add("open");
+        }
+    }
+
+    $("crStatus").addEventListener("click", function () {
+
+        const el = $("crStatus");
+
+        if (el.classList.contains("fold")) {
+            el.classList.toggle("open");
+        }
+    });
+
     let crSending = null;
 
     // The credits as the phone last told them, and whether the details show
@@ -124853,9 +124917,7 @@
 
             const text = c.busy ? "" : (c.note && c.note.text) || "";
 
-            $("crStatus").textContent = text;
-            $("crStatus").style.display = text ? "block" : "none";
-            $("crStatus").classList.toggle("bad", !!(c.note && c.note.bad));
+            paintCrStatus(text, !!(c.note && c.note.bad));
 
             // While the phone asks Mureka the form dims under a large ring,
             // a bar under it for how far an upload has come, this browser's
