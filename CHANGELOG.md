@@ -4,6 +4,10 @@
 
 In development.
 
+- **Cut-off song goes on.** A song cut off by a new song played as soon
+  as it was ready now goes on where it was, a second back, when it plays
+  again after the new songs, rather than from its beginning. Kept for 30
+  minutes, and not near the song's beginning or end.
 - **Create note folds.** In the web view the note under the Create title,
   what Mureka is making and where it goes, is folded to one line with a
   ▾ when it is longer, and a tap shows all of it. A note about something

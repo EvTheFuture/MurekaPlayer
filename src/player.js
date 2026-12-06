@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.421";
+    const VERSION = "2.0.1.422";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -2592,6 +2592,11 @@
 
     // A one-shot seek applied once the next song has loaded, used when resuming
     let pendingSeek = 0;
+
+    // The song a ready song cut off and where, {id, at, when}, so it goes on
+    // from there rather than from its beginning when it plays again
+    let readyCut = null;
+    const READY_CUT_KEEP_MS = 30 * 60 * 1000;
 
     // Where a song from its beginning starts on an iPhone or iPad
     const FRESH_START_AT = 0.05;
@@ -28536,7 +28541,23 @@
             const startWanted = function () {
 
                 showToast("Ready, playing " + (wanted.title || "Untitled"), true);
+
+                // Where the song cut off stands as its fade starts, a moment
+                // back so the words faded out are heard again. Not kept near
+                // its beginning or its end
+                const cutSong = currentSong;
+                const cutAt = cutSong && audio && audio.src ? audio.currentTime || 0 : 0;
+                const cutLen = audio && isFinite(audio.duration) ? audio.duration : 0;
+
                 fadeThen(fadeMs("ready"), function () {
+
+                    readyCut = null;
+
+                    if (cutSong && cutSong.song_id !== wanted.song_id && cutAt > 5 && (!cutLen || cutLen - cutAt > 10)) {
+
+                        readyCut = { id: cutSong.song_id, at: Math.max(0, cutAt - 1), when: Date.now() };
+                        dbgLog("Song", (cutSong.title || "Untitled") + " cut off at " + dbgNum(cutAt) + " s, goes on from there when it plays again");
+                    }
 
                     dbgLog("Song", "ready, played as asked: " + (wanted.title || "Untitled"));
                     readyPlacing.delete(String(wanted.song_id));
@@ -29282,6 +29303,19 @@
         // came back as put in by hand whenever the queue went back before it
         playNextMarks.delete(String(song.song_id));
         playLastMarks.delete(String(song.song_id));
+
+        // The song a ready song cut off goes on where it was, as long as
+        // that is not long ago
+        if (readyCut && readyCut.id === song.song_id) {
+
+            if (pendingSeek === 0 && Date.now() - readyCut.when < READY_CUT_KEEP_MS) {
+
+                pendingSeek = readyCut.at;
+                dbgLog("Song", "goes on at " + dbgNum(readyCut.at) + " s, where a ready song cut it off: " + (song.title || "Untitled"));
+            }
+
+            readyCut = null;
+        }
 
         ensureAudio();
         currentSong = song;
