@@ -4,6 +4,10 @@
 
 In development.
 
+- **Longer debug log.** The player keeps the last 12000 lines of its log,
+  enough for a whole night of playing, rather than 600, about an hour.
+  The web view keeps 3000 rather than 300. Old lines are cut away in
+  bunches rather than one at a time.
 - **Cut-off song goes on.** A song cut off by a new song played as soon
   as it was ready now goes on where it was, a second back, when it plays
   again after the new songs, rather than from its beginning. Kept for 30

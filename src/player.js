@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.422";
+    const VERSION = "2.0.1.423";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -1809,8 +1809,10 @@
     let debugTimer = null;
 
     // The event log, newest last. It is kept with the overlay off as well,
-    // so switching it on shows what just happened
-    const DEBUG_LOG_KEEP = 600;
+    // so switching it on shows what just happened. Long enough for a night:
+    // a playing night logs some 10 lines a minute, 12 hours some 7200
+    const DEBUG_LOG_KEEP = 12000;
+    const DEBUG_LOG_CUT = 200;
     const DEBUG_LOG_SHOW = 80;
     const debugLog = [];
 
@@ -55284,8 +55286,10 @@
 
         debugLog.push(logStamp() + " " + kind + " " + text);
 
-        while (debugLog.length > DEBUG_LOG_KEEP) {
-            debugLog.shift();
+        // Cut back in one go now and then rather than a line at a time,
+        // the log being long
+        if (debugLog.length > DEBUG_LOG_KEEP + DEBUG_LOG_CUT) {
+            debugLog.splice(0, debugLog.length - DEBUG_LOG_KEEP);
         }
 
         keepDebugLogInTab();
@@ -97225,7 +97229,8 @@
     // at the top, how the page was opened among them. It never takes a
     // tap. Nothing in it receives pointer events, so every touch and click
     // goes to what is underneath
-    const DEBUG_LOG_KEEP = 300;
+    const DEBUG_LOG_KEEP = 3000;
+    const DEBUG_LOG_CUT = 200;
     const DEBUG_LOG_SHOW = 80;
     const debugLog = [];
     let debugOn = false;
@@ -102307,8 +102312,10 @@
 
         debugLog.push(logStamp() + " " + kind + " " + text);
 
-        while (debugLog.length > DEBUG_LOG_KEEP) {
-            debugLog.shift();
+        // Cut back in one go now and then rather than a line at a time,
+        // the log being long
+        if (debugLog.length > DEBUG_LOG_KEEP + DEBUG_LOG_CUT) {
+            debugLog.splice(0, debugLog.length - DEBUG_LOG_KEEP);
         }
 
         if (debugOn && debugLogEl) {
