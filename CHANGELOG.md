@@ -4,6 +4,12 @@
 
 In development.
 
+- **Sets sorted by stars or plays.** The Sets view can be sorted by Stars,
+  the set with the best song first, then by the mean of its songs'
+  stars and how many have them, and by Plays, all its songs' plays
+  together, most first, as the list of songs can. Plays is offered with
+  play counts on, and each set's row then says how many. On the phone, in
+  the web view and in the settings.
 - **Longer debug log.** The player keeps the last 12000 lines of its log,
   enough for a whole night of playing, rather than 600, about an hour.
   The web view keeps 3000 rather than 300. Old lines are cut away in

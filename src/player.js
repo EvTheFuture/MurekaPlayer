@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.423";
+    const VERSION = "2.0.1.424";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -4952,7 +4952,7 @@
                     prefetchCount: prefetchCount,
                     vocalFilter: vocalFilter,
                     setsOn: parsed.setsOn !== false,
-                    setSort: ["added", "created", "name"].indexOf(parsed.setSort) >= 0 ? parsed.setSort : "added",
+                    setSort: ["added", "created", "name", "stars", "plays"].indexOf(parsed.setSort) >= 0 ? parsed.setSort : "added",
                     setPlace: ["trim", "change", "mureka"].indexOf(parsed.setPlace) >= 0 ? parsed.setPlace : "change",
                     setsFold: parsed.setsFold !== false,
                     landscapeWebView: parsed.landscapeWebView === true,
@@ -25624,7 +25624,7 @@
             const b = setSortButtons[value];
             const on = setSortOf() === value;
 
-            b.style.display = onSets ? "" : "none";
+            b.style.display = onSets && (value !== "plays" || settings.playsOn === true) ? "" : "none";
             b.style.background = on ? ACCENT : "#333";
             b.style.color = on ? "#000" : "#fff";
         });
@@ -47202,7 +47202,7 @@
         const doneOpen = String(req && req.done ? req.done : "") === "1";
         const playingId = currentSong ? String(currentSong.song_id) : "";
         const numbers = hostNumbers();
-        const rows = [{ kind: "sorts", sort: setSortOf(), sorts: SET_SORTS }];
+        const rows = [{ kind: "sorts", sort: setSortOf(), sorts: setSortChoices() }];
         let playingAt = -1;
 
         const entries = setsSorted().filter(function (e) {
@@ -51760,7 +51760,7 @@
             setNight(typeof arg === "boolean" ? arg : undefined);
         } else if (cmd === "setSort") {
 
-            if (SET_SORTS.some(function (x) {
+            if (setSortChoices().some(function (x) {
                 return x.value === arg;
             })) {
                 sortSetsBy(arg);
@@ -54254,7 +54254,9 @@
         // In the Sets view the same row sorts the sets
         for (const choice of SET_SORTS) {
 
-            const b = makeActionButton(choice.value === "name" ? iconAlpha() : iconSets(), choice.label, "#333", "#fff", function () {
+            const icon = choice.value === "name" ? iconAlpha() : (choice.value === "stars" ? makeStarSvg(16)
+                : (choice.value === "plays" ? iconPlay() : iconSets()));
+            const b = makeActionButton(icon, choice.label, "#333", "#fff", function () {
                 sortSetsBy(choice.value);
             });
 
@@ -57981,18 +57983,69 @@
     }
 
     // How the Sets view is sorted: by the last time a song went into a set,
-    // by when the set was made, or by name
+    // by when the set was made, by name, or as the songs can be, by stars
+    // and by plays, most first
     const SET_SORTS = [
         { value: "added", label: "Last added" },
         { value: "created", label: "Created" },
-        { value: "name", label: "Name" }
+        { value: "name", label: "Name" },
+        { value: "stars", label: "Stars" },
+        { value: "plays", label: "Plays" }
     ];
+
+    // The sorts on offer, by plays only with play counts on
+    function setSortChoices() {
+
+        return SET_SORTS.filter(function (x) {
+            return x.value !== "plays" || settings.playsOn === true;
+        });
+    }
 
     function setSortOf() {
 
-        return SET_SORTS.some(function (x) {
+        return setSortChoices().some(function (x) {
             return x.value === settings.setSort;
         }) ? settings.setSort : "added";
+    }
+
+    // A set's stars to sort by: its best song's, then the mean of its songs
+    // with stars, then how many have them. -1 with none
+    function setStarsKey(songs) {
+
+        let best = -1;
+        let sum = 0;
+        let n = 0;
+
+        for (const x of songs) {
+
+            const r = getRating(x);
+
+            if (r !== null) {
+
+                best = Math.max(best, r);
+                sum += r;
+                n += 1;
+            }
+        }
+
+        return [best, n > 0 ? sum / n : -1, n];
+    }
+
+    // A set's plays, all its songs' together
+    function setPlaysOf(songs) {
+
+        let total = 0;
+
+        for (const x of songs) {
+
+            const n = songPlays(x);
+
+            if (typeof n === "number") {
+                total += n;
+            }
+        }
+
+        return total;
     }
 
     // Every set with its songs in list order, sorted as chosen
@@ -58024,9 +58077,30 @@
             out.push({ set: set, songs: songs.length > 0 ? setOrder(songs) : [] });
         });
 
+        // Worked out once for each set, not in every comparison
+        if (sort === "stars" || sort === "plays") {
+
+            for (const e of out) {
+                e.key = sort === "stars" ? setStarsKey(e.songs) : [setPlaysOf(e.songs)];
+            }
+        }
+
         out.sort(function (a, b) {
 
             if (sort === "name") {
+                return a.set.name.localeCompare(b.set.name);
+            }
+
+            // Most first, sets without any after the rest
+            if (sort === "stars" || sort === "plays") {
+
+                for (let i = 0; i < a.key.length; i++) {
+
+                    if (a.key[i] !== b.key[i]) {
+                        return b.key[i] - a.key[i];
+                    }
+                }
+
                 return a.set.name.localeCompare(b.set.name);
             }
 
@@ -58080,6 +58154,14 @@
 
         if (best !== null) {
             parts.push(ratingNumber(best) + "\u2605");
+        }
+
+        // Sorted by plays, how many they come to
+        if (setSortOf() === "plays") {
+
+            const plays = setPlaysOf(entry.songs);
+
+            parts.push(plays + (plays === 1 ? " play" : " plays"));
         }
 
         const day = setDay(setSortOf() === "created" ? entry.set.created : entry.set.added);
@@ -58247,7 +58329,7 @@
         // The sort, chips across the top
         const sorts = document.createElement("div");
 
-        sorts.style.cssText = "display:flex;align-items:center;gap:6px;padding:2px 2px 6px";
+        sorts.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:2px 2px 6px";
 
         const sortName = document.createElement("span");
 
@@ -58255,7 +58337,7 @@
         sortName.style.cssText = "font-size:12px;color:#999";
         sorts.appendChild(sortName);
 
-        for (const choice of SET_SORTS) {
+        for (const choice of setSortChoices()) {
 
             const on = setSortOf() === choice.value;
             const b = makeButton(choice.label, on ? ACCENT : "#333", on ? "#000" : "#fff", function () {
@@ -63439,7 +63521,7 @@
             publishHostSoon();
         });
 
-        const setSortRow = makeDropRow("Sort the Sets view by", SET_SORTS, setSortOf, function (v) {
+        const setSortRow = makeDropRow("Sort the Sets view by", setSortChoices(), setSortOf, function (v) {
             sortSetsBy(v);
         });
 
@@ -63518,7 +63600,7 @@
 
         setsPage.appendChild(withHint(setOldRow, "Suggest similar songs offers a song made this many months or more before the oldest song in the set, but does not tick it. 0 ticks them as any other."));
         setsPage.appendChild(withHint(setSuggestRow, "New songs a load finds are offered for a set, the one they most likely belong to first: by title, lyrics, songs made together and the set a song last went into a short while ago."));
-        setsPage.appendChild(withHint(setSortRow, "Last added puts the set a song last went into first. Done sets come after the others, folded together."));
+        setsPage.appendChild(withHint(setSortRow, "Last added puts the set a song last went into first. Stars puts the set with the best song first, then by the mean of its songs' stars, and Plays the set played most, all its songs together. Done sets come after the others, folded together."));
         setsPage.appendChild(makeLabel("Tidy up"));
         setsPage.appendChild(openSetsBtn);
         setsPage.appendChild(makeHint("The Sets view lists the sets, one row each. A tap opens a set, a long press shows what can be done with it: play it, rename it, color it, mark it done, merge it into another set or dissolve it."));
@@ -92956,6 +93038,8 @@
         <button class="chip" id="setSortAdded" type="button" data-icon="listPlus"><span class="lbl">Last added</span></button>
         <button class="chip" id="setSortCreated" type="button" data-icon="sets"><span class="lbl">Created</span></button>
         <button class="chip" id="setSortName" type="button" data-icon="alpha"><span class="lbl">Name</span></button>
+        <button class="chip" id="setSortStars" type="button" data-icon="star"><span class="lbl">Stars</span></button>
+        <button class="chip" id="setSortPlays" type="button" data-icon="play"><span class="lbl">Plays</span></button>
         <button class="chip" id="setFold" type="button" data-icon="sets" title="Fold each set into one row, or show every song with its set's color"><span class="lbl">Fold sets</span></button>
         <span class="chipSep"></span>
         <button class="chip" id="toCurrent" type="button" data-icon="target"><span class="lbl">Now playing</span></button>
@@ -109787,7 +109871,7 @@
 
         for (const item of SET_SORTS) {
 
-            $(item.el).style.display = listView === "sets" ? "" : "none";
+            $(item.el).style.display = listView === "sets" && (item.value !== "plays" || playsOn()) ? "" : "none";
             $(item.el).classList.toggle("on", setSortNow() === item.value);
         }
 
@@ -109833,8 +109917,18 @@
     const SET_SORTS = [
         { value: "added", label: "Last added", icon: "listPlus", el: "setSortAdded" },
         { value: "created", label: "Created", icon: "sets", el: "setSortCreated" },
-        { value: "name", label: "Name", icon: "alpha", el: "setSortName" }
+        { value: "name", label: "Name", icon: "alpha", el: "setSortName" },
+        { value: "stars", label: "Stars", icon: "star", el: "setSortStars" },
+        { value: "plays", label: "Plays", icon: "play", el: "setSortPlays" }
     ];
+
+    // The sorts on offer, by plays only with play counts on
+    function setSortChoices() {
+
+        return SET_SORTS.filter(function (x) {
+            return x.value !== "plays" || playsOn();
+        });
+    }
 
     function setSortNow() {
         return state && typeof state.setSort === "string" ? state.setSort : "added";
@@ -115214,7 +115308,7 @@
         if (miniView === "sets") {
 
             const now = setSortNow();
-            const choices = SET_SORTS.map(function (item) {
+            const choices = setSortChoices().map(function (item) {
 
                 return { icon: item.icon, label: item.label, cls: item.value === now ? "accent" : "", now: item.value === now, fn: function () {
 

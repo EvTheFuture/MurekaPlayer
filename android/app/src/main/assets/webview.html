@@ -8212,6 +8212,8 @@
         <button class="chip" id="setSortAdded" type="button" data-icon="listPlus"><span class="lbl">Last added</span></button>
         <button class="chip" id="setSortCreated" type="button" data-icon="sets"><span class="lbl">Created</span></button>
         <button class="chip" id="setSortName" type="button" data-icon="alpha"><span class="lbl">Name</span></button>
+        <button class="chip" id="setSortStars" type="button" data-icon="star"><span class="lbl">Stars</span></button>
+        <button class="chip" id="setSortPlays" type="button" data-icon="play"><span class="lbl">Plays</span></button>
         <button class="chip" id="setFold" type="button" data-icon="sets" title="Fold each set into one row, or show every song with its set's color"><span class="lbl">Fold sets</span></button>
         <span class="chipSep"></span>
         <button class="chip" id="toCurrent" type="button" data-icon="target"><span class="lbl">Now playing</span></button>
@@ -25043,7 +25045,7 @@
 
         for (const item of SET_SORTS) {
 
-            $(item.el).style.display = listView === "sets" ? "" : "none";
+            $(item.el).style.display = listView === "sets" && (item.value !== "plays" || playsOn()) ? "" : "none";
             $(item.el).classList.toggle("on", setSortNow() === item.value);
         }
 
@@ -25089,8 +25091,18 @@
     const SET_SORTS = [
         { value: "added", label: "Last added", icon: "listPlus", el: "setSortAdded" },
         { value: "created", label: "Created", icon: "sets", el: "setSortCreated" },
-        { value: "name", label: "Name", icon: "alpha", el: "setSortName" }
+        { value: "name", label: "Name", icon: "alpha", el: "setSortName" },
+        { value: "stars", label: "Stars", icon: "star", el: "setSortStars" },
+        { value: "plays", label: "Plays", icon: "play", el: "setSortPlays" }
     ];
+
+    // The sorts on offer, by plays only with play counts on
+    function setSortChoices() {
+
+        return SET_SORTS.filter(function (x) {
+            return x.value !== "plays" || playsOn();
+        });
+    }
 
     function setSortNow() {
         return state && typeof state.setSort === "string" ? state.setSort : "added";
@@ -30470,7 +30482,7 @@
         if (miniView === "sets") {
 
             const now = setSortNow();
-            const choices = SET_SORTS.map(function (item) {
+            const choices = setSortChoices().map(function (item) {
 
                 return { icon: item.icon, label: item.label, cls: item.value === now ? "accent" : "", now: item.value === now, fn: function () {
 
