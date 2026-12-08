@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.424";
+    const VERSION = "2.0.1.425";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -78171,6 +78171,18 @@
                 }), null, true);
             }
         }), CTRL_ACCENT);
+
+        // The remix let go, a new song made, whichever way it was chosen
+        const dropRemix = function () {
+            changeCreateDraft({ remix: null, remixName: "", remixStyle: "", remixSource: null, remixVia: "" });
+        };
+
+        ui.remixDropBtn = createRing(act("No remix", function () {
+
+            dropRemix();
+            setCreateNote("No remix, a new song is made");
+        }), DANGER);
+
         // The way the song remixed was chosen shown pressed, and a tap on it
         // again lets it go, a new song made
         const viaBtn = function (via, label, fn) {
@@ -78181,7 +78193,7 @@
 
                 if (d.remix && d.remixVia === via) {
 
-                    changeCreateDraft({ remix: null, remixName: "", remixStyle: "", remixSource: null, remixVia: "" });
+                    dropRemix();
                     return;
                 }
 
@@ -78202,7 +78214,7 @@
             viaBtn("upload", "Upload a song", createUploadFromPage),
             viaBtn("record", "Record a song", createRecordFromPage)
         ]));
-        createEl.appendChild(createButtonRow([ui.remixPartBtn, ui.remixStyleBtn]));
+        createEl.appendChild(createButtonRow([ui.remixPartBtn, ui.remixStyleBtn, ui.remixDropBtn]));
 
         ui.easyTo = createEl.children.length;
 
@@ -78540,6 +78552,7 @@
         }
 
         ui.remixStyleBtn.parentElement.style.display = d.remix ? "flex" : "none";
+        ui.remixDropBtn.style.display = d.remix ? "" : "none";
         ui.remixStyleBtn.style.display = d.remix && d.remixStyle && d.remixStyle.trim() !== d.style.trim() ? "" : "none";
         ui.remixPartBtn.style.display = d.remix && d.remixSource ? "" : "none";
         // Easy shows the wish in place of the title, lyrics, style, voice,
@@ -85334,6 +85347,13 @@
         background: var(--card);
         color: var(--accent);
         box-shadow: inset 0 0 0 4px var(--accent);
+    }
+
+    /* A ringed chip that takes something away */
+    .chip.ring.bad {
+        color: #ff8a8a;
+        border-color: #ff6b6b;
+        box-shadow: inset 0 0 0 4px #ff6b6b;
     }
 
     /* The last Load or Rescan could not reach Mureka */
@@ -124603,6 +124623,13 @@
                     ? { start: crDraft.remix.trim_start_ms || 0, end: crDraft.remix.trim_end_ms || 0 } : null);
             }
         });
+        // The remix let go, a new song made, whichever way it was chosen
+        const dropRemix = function () {
+            crSet({ remix: null, remixName: "", remixStyle: "", remixSource: null, remixVia: "" });
+        };
+
+        ui.remixDrop = crChip("No remix", dropRemix, "ring bad");
+
         // The way the song remixed was chosen shown pressed, and a tap on it
         // again lets it go, a new song made
         const viaChip = function (via, label, fn) {
@@ -124611,7 +124638,7 @@
 
                 if (crDraft && crDraft.remix && crDraft.remixVia === via) {
 
-                    crSet({ remix: null, remixName: "", remixStyle: "", remixSource: null, remixVia: "" });
+                    dropRemix();
                     return;
                 }
 
@@ -124634,7 +124661,7 @@
             viaChip("upload", "Upload a song", crUpload),
             viaChip("record", "Record a song", crRecord)
         ], true));
-        ui.remixMore = crRow([ui.remixPart, ui.remixStyle], true);
+        ui.remixMore = crRow([ui.remixPart, ui.remixStyle, ui.remixDrop], true);
         remix.appendChild(ui.remixMore);
 
         // The length on a slider, all the way left automatic, with a step

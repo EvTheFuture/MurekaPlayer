@@ -4,6 +4,11 @@
 
 In development.
 
+- **No remix button.** While a song is chosen to remix, the Remix part of
+  Create has a red No remix button, on the phone and in the web view,
+  making a new song again without Reset. Before, only a tap on the lit
+  way it was chosen let it go, and none was lit for a song taken with
+  Use this.
 - **Sets sorted by stars or plays.** The Sets view can be sorted by Stars,
   the set with the best song first, then by the mean of its songs'
   stars and how many have them, and by Plays, all its songs' plays
