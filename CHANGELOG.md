@@ -4,6 +4,13 @@
 
 In development.
 
+- **More in Information.** A song's Information now says what it was
+  made from: for a remix, the song it remixes and the part used (from
+  where to where, or how long), as kept when it was made, else asked of
+  Mureka's Restore once; whether it is trimmed, and from which song when
+  that song is still in the list; and its note, None when it has none.
+  Remixing by others is shown as Others remix. The web view shows the
+  same.
 - **Quiet spot works.** The trimmer's Quiet spot buttons did nothing: what
   they called was never written. Now they move the chosen end to the
   quietest place that way, within the close up, before the sound rises

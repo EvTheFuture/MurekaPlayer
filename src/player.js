@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.426";
+    const VERSION = "2.0.1.427";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -70081,10 +70081,14 @@
             addInfoRow("Set", infoSet.name + " (" + setSongs(infoSet.id).length + ")");
         }
 
-        if (songNote(song)) {
-            addInfoRow("Note", songNote(song));
-        }
+        addInfoRow("Note", songNote(song) || "None");
         addInfoRow("Duration", formatTime((song.duration_milliseconds || 0) / 1000));
+
+        // What the song was made from: the song it remixes and the part, and
+        // the song it was trimmed from
+        const madeEl = isRemixed(song) ? addInfoRow("Remix of", infoRemixText(song, null)) : null;
+
+        addInfoRow("Trimmed", infoTrimText(song));
 
         // Counts arrive with the detail fetch, start as a placeholder
         const playsEl = addInfoRow("Plays", "...");
@@ -70092,7 +70096,7 @@
         const sharesEl = addInfoRow("Shares", "...");
         const commentsEl = addInfoRow("Comments", "...");
 
-        const remixEl = addInfoRow("Remixing", remixText(song));
+        const remixEl = addInfoRow("Others remix", remixText(song));
 
         addInfoRow("Created", fmtDate(song.generate_at));
         addInfoRow("Published", song.publish_at ? fmtDate(song.publish_at) : "-");
@@ -70196,6 +70200,97 @@
             lyricsBlock.set(lyricsText);
             lyricsBlock.wrap.style.display = "";
         }
+
+        // A remix not made here: Mureka's Restore of its generation names
+        // what it remixed, asked for once per song
+        if (madeEl && !infoRemixKnown(song)) {
+
+            const feedId = String(detail.feed_id || data.feed_id || song.feed_id || "");
+            const restored = feedId ? await infoRestoreOf(feedId, song.song_id) : null;
+
+            if (myToken === infoToken) {
+                madeEl.textContent = infoRemixText(song, restored && restored.remix ? restored.remix : undefined);
+            }
+        }
+    }
+
+    // Restore's answers for the Information panel, per song, so the remix
+    // a song was made from is asked of Mureka once a visit
+    const infoRestored = new Map();
+
+    async function infoRestoreOf(feedId, songId) {
+
+        const id = String(songId);
+
+        if (!infoRestored.has(id)) {
+            infoRestored.set(id, createRestoreOf(feedId, songId).catch(function () {
+                return null;
+            }));
+        }
+
+        return infoRestored.get(id);
+    }
+
+    // Whether the remix a song was made from is known here
+    function infoRemixKnown(song) {
+        return !!remixFromFeed(String(song.feed_id || ""));
+    }
+
+    // A time in milliseconds as minutes and seconds with tenths
+    function infoMs(ms) {
+
+        const t = Math.max(0, Number(ms) || 0) / 1000;
+        const m = Math.floor(t / 60);
+        const sec = t - m * 60;
+
+        return m + ":" + (sec < 10 ? "0" : "") + sec.toFixed(1);
+    }
+
+    // The song a remix was made from and the part of it used: what was kept
+    // when it was made here, else what Mureka's Restore gave
+    function infoRemixText(song, restoredRemix) {
+
+        const feed = String(song.feed_id || "");
+        const remix = remixFromFeed(feed) || createCleanRemix(restoredRemix);
+        const source = remixSourceFromFeed(feed);
+
+        if (!remix && restoredRemix === null) {
+            return "...";
+        }
+
+        if (!remix) {
+            return "Not known, Mureka does not say";
+        }
+
+        const name = (source && source.title) || String(remix.title || "").replace(/\s*\(Remix\)\s*$/i, "").trim() || "A song";
+        const kind = Number(remix.source_type) === 2 ? ", uploaded" : (Number(remix.source_type) === 3 ? ", on Mureka" : "");
+        const from = Number(remix.trim_start_ms);
+        const to = Number(remix.trim_end_ms);
+        let part = "";
+
+        if (isFinite(from) && isFinite(to) && to > from) {
+            part = ", the part " + infoMs(from) + " to " + infoMs(to) + " (" + infoMs(to - from) + ")";
+        } else if (Number(remix.duration_milliseconds) > 0) {
+            part = ", a part " + infoMs(remix.duration_milliseconds) + " long";
+        }
+
+        return name + kind + part;
+    }
+
+    // Whether a song is trimmed and from which song: the one made at the
+    // time the trim was made from, when it is still among the songs
+    function infoTrimText(song) {
+
+        if (!isTrimmed(song)) {
+            return "No";
+        }
+
+        const at = trimOrigin.get(String(song.song_id));
+        const from = at ? cache.songs.find(function (x) {
+            return Number(x.generate_at) === at && String(x.song_id) !== String(song.song_id) && !isTrimmed(x);
+        }) : null;
+
+        return from ? "Yes, from " + (from.title || "Untitled") : "Yes";
     }
 
     // Hide the information overlay and void any in flight detail fetch
