@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.425";
+    const VERSION = "2.0.1.426";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -70411,6 +70411,94 @@
         trimPaint();
     }
 
+    // The chosen end moved to the quiet spot on one side, dir -1 left or 1
+    // right: the quietest place before the sound rises again, within what
+    // the close up shows, and there the sample nearest zero where the wave
+    // crosses it. With nothing clearly quieter there, the nearest crossing
+    // of zero. Looked for from a millisecond along, so a tap again goes on
+    // to the next one
+    function trimQuiet(dir) {
+
+        if (!tr || !tr.mono || !tr.rate) {
+
+            trimStatus("The sound is not loaded yet");
+            return;
+        }
+
+        const from = tr[tr.edge];
+        const limit = Math.min(10, Math.max(0.05, TRIM_ZOOMS[tr.zoom]));
+        const begin = Math.max(0, Math.min(tr.duration, from + dir * 0.001));
+        const spot = quietSpot(tr.mono, tr.rate, begin, dir, limit);
+        const side = dir < 0 ? "left" : "right";
+
+        if (!spot) {
+
+            trimStatus("No quiet spot to the " + side);
+            return;
+        }
+
+        // No place clearly quieter than where the end is: the nearest
+        // crossing of zero that way instead, not a far one just as loud
+        const here = trimLevelAt(begin, dir);
+        const at = spot.level > here * 0.5 ? trimZeroNear(begin, dir) : spot.at;
+
+        if (at === null) {
+
+            trimStatus("No crossing of zero to the " + side);
+            return;
+        }
+
+        trimSetEdge(tr.edge, at);
+
+        const moved = tr[tr.edge] - from;
+
+        tr.viewC = tr[tr.edge];
+        trimPaint();
+        trimStatus(Math.abs(moved) < 0.0005 ? "No quiet spot further to the " + side
+            : "At a crossing of zero, " + Math.round(Math.abs(moved) * 1000) + " ms to the " + side);
+    }
+
+    // The loudest sample in the 2 ms from a time toward one side
+    function trimLevelAt(t, dir) {
+
+        const n = Math.max(8, Math.round(tr.rate * 0.002));
+        const at = Math.round(t * tr.rate);
+        const a = Math.max(0, dir > 0 ? at : at - n);
+        const b = Math.min(tr.mono.length, dir > 0 ? at + n : at);
+        let top = 0;
+
+        for (let i = a; i < b; i++) {
+            top = Math.max(top, Math.abs(tr.mono[i]));
+        }
+
+        return top;
+    }
+
+    // From a time toward one side, the first place the wave crosses zero,
+    // the one of the two samples there nearest it. Null with none in a
+    // second
+    function trimZeroNear(t, dir) {
+
+        const mono = tr.mono;
+        const at = Math.round(t * tr.rate);
+        const most = Math.round(tr.rate);
+
+        for (let k = 0; k < most; k++) {
+
+            const i = dir > 0 ? at + k : at - k - 1;
+
+            if (i < 0 || i + 1 >= mono.length) {
+                return null;
+            }
+
+            if ((mono[i] <= 0 && mono[i + 1] >= 0) || (mono[i] >= 0 && mono[i + 1] <= 0)) {
+                return (Math.abs(mono[i]) <= Math.abs(mono[i + 1]) ? i : i + 1) / tr.rate;
+            }
+        }
+
+        return null;
+    }
+
     // Read a typed time: 1:05.25, 65.25 or 65. Null when it is not a time
     function trimParseTime(text) {
 
@@ -131860,6 +131948,94 @@
         trimSetEdge(tr.edge, tr[tr.edge] + step);
         tr.viewC = tr[tr.edge];
         trimPaint();
+    }
+
+    // The chosen end moved to the quiet spot on one side, dir -1 left or 1
+    // right: the quietest place before the sound rises again, within what
+    // the close up shows, and there the sample nearest zero where the wave
+    // crosses it. With nothing clearly quieter there, the nearest crossing
+    // of zero. Looked for from a millisecond along, so a tap again goes on
+    // to the next one
+    function trimQuiet(dir) {
+
+        if (!tr || !tr.mono || !tr.rate) {
+
+            trimStatus("The sound is not loaded yet");
+            return;
+        }
+
+        const from = tr[tr.edge];
+        const limit = Math.min(10, Math.max(0.05, TRIM_ZOOMS[tr.zoom]));
+        const begin = Math.max(0, Math.min(tr.duration, from + dir * 0.001));
+        const spot = quietSpot(tr.mono, tr.rate, begin, dir, limit);
+        const side = dir < 0 ? "left" : "right";
+
+        if (!spot) {
+
+            trimStatus("No quiet spot to the " + side);
+            return;
+        }
+
+        // No place clearly quieter than where the end is: the nearest
+        // crossing of zero that way instead, not a far one just as loud
+        const here = trimLevelAt(begin, dir);
+        const at = spot.level > here * 0.5 ? trimZeroNear(begin, dir) : spot.at;
+
+        if (at === null) {
+
+            trimStatus("No crossing of zero to the " + side);
+            return;
+        }
+
+        trimSetEdge(tr.edge, at);
+
+        const moved = tr[tr.edge] - from;
+
+        tr.viewC = tr[tr.edge];
+        trimPaint();
+        trimStatus(Math.abs(moved) < 0.0005 ? "No quiet spot further to the " + side
+            : "At a crossing of zero, " + Math.round(Math.abs(moved) * 1000) + " ms to the " + side);
+    }
+
+    // The loudest sample in the 2 ms from a time toward one side
+    function trimLevelAt(t, dir) {
+
+        const n = Math.max(8, Math.round(tr.rate * 0.002));
+        const at = Math.round(t * tr.rate);
+        const a = Math.max(0, dir > 0 ? at : at - n);
+        const b = Math.min(tr.mono.length, dir > 0 ? at + n : at);
+        let top = 0;
+
+        for (let i = a; i < b; i++) {
+            top = Math.max(top, Math.abs(tr.mono[i]));
+        }
+
+        return top;
+    }
+
+    // From a time toward one side, the first place the wave crosses zero,
+    // the one of the two samples there nearest it. Null with none in a
+    // second
+    function trimZeroNear(t, dir) {
+
+        const mono = tr.mono;
+        const at = Math.round(t * tr.rate);
+        const most = Math.round(tr.rate);
+
+        for (let k = 0; k < most; k++) {
+
+            const i = dir > 0 ? at + k : at - k - 1;
+
+            if (i < 0 || i + 1 >= mono.length) {
+                return null;
+            }
+
+            if ((mono[i] <= 0 && mono[i + 1] >= 0) || (mono[i] >= 0 && mono[i + 1] <= 0)) {
+                return (Math.abs(mono[i]) <= Math.abs(mono[i + 1]) ? i : i + 1) / tr.rate;
+            }
+        }
+
+        return null;
     }
 
     // Read a typed time: 1:05.25, 65.25 or 65. Null when it is not a time

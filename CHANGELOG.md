@@ -4,6 +4,13 @@
 
 In development.
 
+- **Quiet spot works.** The trimmer's Quiet spot buttons did nothing: what
+  they called was never written. Now they move the chosen end to the
+  quietest place that way, within the close up, before the sound rises
+  again, and there to the sample nearest zero where the wave crosses it.
+  With nothing clearly quieter that way, to the nearest crossing of
+  zero. A tap again goes on to the next one, and the status line says
+  how far it went. On the phone and in the web view.
 - **No remix button.** While a song is chosen to remix, the Remix part of
   Create has a red No remix button, on the phone and in the web view,
   making a new song again without Reset. Before, only a tap on the lit
