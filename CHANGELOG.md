@@ -4,6 +4,10 @@
 
 In development.
 
+- **Filters off, not named.** With Filters switched off, the bar under
+  the search still named the chosen genres and moods as if they filtered
+  the list. They are now named only while the filters are on, as the
+  tempo, model, date and rating already were. The web view's line follows.
 - **More in Information.** A song's Information now says what it was
   made from: for a remix, the song it remixes and the part used (from
   where to where, or how long), as kept when it was made, else asked of

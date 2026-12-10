@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.427";
+    const VERSION = "2.0.1.428";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -25802,12 +25802,17 @@
         // on screen reads as lost songs, and this is the line the eye lands on
         const parts = [v, f];
 
-        for (const name of settings.tagGenres) {
-            parts.push(name);
-        }
+        // Genres and moods only while the filters are switched on, as the
+        // rest below
+        if (tagFilterActive()) {
 
-        for (const name of settings.tagMoods) {
-            parts.push(name);
+            for (const name of settings.tagGenres) {
+                parts.push(name);
+            }
+
+            for (const name of settings.tagMoods) {
+                parts.push(name);
+            }
         }
 
         if (bpmFilterActive() && (settings.bpmMin > 0 || settings.bpmMax > 0)) {
@@ -46814,12 +46819,17 @@
 
         const parts = [];
 
-        for (const name of settings.tagGenres) {
-            parts.push(name);
-        }
+        // Genres and moods only while the filters are switched on, as the
+        // rest below
+        if (tagFilterActive()) {
 
-        for (const name of settings.tagMoods) {
-            parts.push(name);
+            for (const name of settings.tagGenres) {
+                parts.push(name);
+            }
+
+            for (const name of settings.tagMoods) {
+                parts.push(name);
+            }
         }
 
         if (bpmFilterActive() && (settings.bpmMin > 0 || settings.bpmMax > 0)) {
