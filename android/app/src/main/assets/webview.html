@@ -49084,11 +49084,12 @@
     }
 
     // The preview played by the phone while the songs play there, unless
-    // the phone could not play it once since the trimmer opened
+    // the phone could not play it once since the trimmer opened. The part
+    // of a song to remix as well, the phone told where its file is
     let trimPhoneSeq = 0;
 
     function trimOnPhone() {
-        return !!(state && !state.carAudio && state.trimRemote === true && tr && !tr.phoneFailed && !tr.pick);
+        return !!(state && !state.carAudio && state.trimRemote === true && tr && !tr.phoneFailed);
     }
 
     // The piece asked of the phone. The play head waits at its start until
@@ -49106,7 +49107,18 @@
         tr.playTo = to;
         tr.playAt = 0;
         tr.playMode = mode || "kept";
-        send("trimPreview", { id: tr.song.id, from: from, to: to, fade: trimFades(), end: tr.end, seq: trimPhoneSeq });
+        // An uploaded song to remix is not among the phone's songs, so its
+        // file's address and its name go along
+        send("trimPreview", {
+            id: tr.song.id,
+            from: from,
+            to: to,
+            fade: trimFades(),
+            end: tr.end,
+            seq: trimPhoneSeq,
+            src: tr.pick ? String(tr.song.src || "") : "",
+            title: tr.pick ? String(tr.song.title || "") : ""
+        });
         trimAnimate();
         trimPaint();
     }

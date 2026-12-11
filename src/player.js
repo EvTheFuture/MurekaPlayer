@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.429";
+    const VERSION = "2.0.1.430";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -73902,6 +73902,32 @@
         return await res.arrayBuffer();
     }
 
+    // A song file that is not one of the songs here, an uploaded song a
+    // part of is chosen to remix: read from Mureka's own file hosts only,
+    // never from an address elsewhere a web view names
+    function rtrimSrcOk(src) {
+
+        try {
+
+            const u = new URL(String(src || ""));
+
+            return u.protocol === "https:" && /(^|\.)mureka\.ai$/i.test(u.hostname);
+        } catch (e) {
+            return false;
+        }
+    }
+
+    async function rtrimBytesFrom(src) {
+
+        const res = await timedFetch(src, {}, 60000);
+
+        if (!res.ok) {
+            throw new Error("HTTP " + res.status);
+        }
+
+        return await res.arrayBuffer();
+    }
+
     function rtrimStop() {
 
         rtrim.seq += 1;
@@ -73931,6 +73957,11 @@
         const seq = rtrim.seq;
         const id = String(a.id || "");
         const song = hostFindSong(id);
+
+        // The part of an uploaded song to remix: not a song here, read from
+        // where the web view says its file is
+        const src = !song && rtrimSrcOk(a.src) ? String(a.src) : "";
+        const name = song ? song.title || "Untitled" : String(a.title || "").slice(0, 80) || "an uploaded song";
         const from = Math.max(0, Number(a.from) || 0);
         const to = Math.max(from, Number(a.to) || 0);
         const end = Number(a.end) || to;
@@ -73938,7 +73969,7 @@
 
         rtrim.ask = Number(a.seq) || 0;
 
-        if (!song || !out || to - from < 0.02) {
+        if ((!song && !src) || !out || to - from < 0.02) {
 
             publishHostSoon();
             return;
@@ -73951,12 +73982,12 @@
 
             try {
 
-                const bytes = await rtrimBytes(song);
+                const bytes = song ? await rtrimBytes(song) : await rtrimBytesFrom(src);
                 const buffer = await out.ctx.decodeAudioData(bytes);
 
                 rtrim.id = id;
                 rtrim.buffer = buffer;
-                dbgLog("Trim", "the web view's trimmer is heard on the Android device, " + (song.title || "Untitled") + " read");
+                dbgLog("Trim", "the web view's trimmer is heard on the Android device, " + name + " read");
             } catch (e) {
 
                 dbgLog("Trim", "the web view's preview could not be played on the Android device: " + errText(e));
@@ -134242,11 +134273,12 @@
     }
 
     // The preview played by the phone while the songs play there, unless
-    // the phone could not play it once since the trimmer opened
+    // the phone could not play it once since the trimmer opened. The part
+    // of a song to remix as well, the phone told where its file is
     let trimPhoneSeq = 0;
 
     function trimOnPhone() {
-        return !!(state && !state.carAudio && state.trimRemote === true && tr && !tr.phoneFailed && !tr.pick);
+        return !!(state && !state.carAudio && state.trimRemote === true && tr && !tr.phoneFailed);
     }
 
     // The piece asked of the phone. The play head waits at its start until
@@ -134264,7 +134296,18 @@
         tr.playTo = to;
         tr.playAt = 0;
         tr.playMode = mode || "kept";
-        send("trimPreview", { id: tr.song.id, from: from, to: to, fade: trimFades(), end: tr.end, seq: trimPhoneSeq });
+        // An uploaded song to remix is not among the phone's songs, so its
+        // file's address and its name go along
+        send("trimPreview", {
+            id: tr.song.id,
+            from: from,
+            to: to,
+            fade: trimFades(),
+            end: tr.end,
+            seq: trimPhoneSeq,
+            src: tr.pick ? String(tr.song.src || "") : "",
+            title: tr.pick ? String(tr.song.title || "") : ""
+        });
         trimAnimate();
         trimPaint();
     }

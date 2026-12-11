@@ -4,6 +4,14 @@
 
 In development.
 
+- **Remix part heard where the music plays.** In the web view, the
+  preview while choosing the part of a song to remix always played in
+  the browser, silent on the Android device and its Bluetooth, though it
+  said it played there. It now goes where the trimmer's preview goes: to
+  the Android device while the songs play there, to the browser with
+  the music played in it. For an uploaded song the web view tells the
+  phone where its file is, read from Mureka's own file hosts only. If
+  the phone cannot play it, the browser does, as before.
 - **Debug log no longer rides along.** The web view's copy of the
   Developer page carried the whole debug log, for its Copy debug log
   button. With the log at 12000 lines that was over a megabyte sent with
