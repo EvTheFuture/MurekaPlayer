@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.428";
+    const VERSION = "2.0.1.429";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -3495,6 +3495,15 @@
     // The settings page shown, main or one of the pages it opens
     let settingsPageNow = "main";
 
+    // The page a web view's copy of the settings shows, a place of its own,
+    // so paging there does not turn the pages on the phone, nor the other
+    // way round
+    let settingsPageWeb = "main";
+
+    // True while a web view's copy is read or a tap on it carried out, the
+    // pages then laid out as the copy has them
+    let settingsWebAct = false;
+
     // The page one level up: a profile's editor goes back to Sound, the
     // other pages to the main one
     function settingsParent(name) {
@@ -3502,6 +3511,24 @@
     }
 
     function showSettingsPage(name) {
+
+        if (!settingsPages) {
+            return;
+        }
+
+        // Asked for from a web view's copy: its own place, the phone's
+        // pages stay as they are
+        if (settingsWebAct) {
+
+            settingsPageWeb = name;
+            return;
+        }
+
+        showPhoneSettingsPage(name);
+    }
+
+    // The page shown on the phone itself
+    function showPhoneSettingsPage(name) {
 
         if (!settingsPages) {
             return;
@@ -3517,6 +3544,44 @@
             settingsEl.scrollTop = 0;
         }
     }
+
+    // Something done with the settings laid out as a web view's copy has
+    // them: its page shown, the others not, and put back as they were right
+    // after, before the screen is drawn again, so nothing is seen of it on
+    // the phone. A page asked for meanwhile becomes the copy's page
+    function asWebSettings(fn) {
+
+        if (!settingsPages || settingsWebAct) {
+            return fn();
+        }
+
+        const keys = Object.keys(settingsPages);
+        const before = {};
+
+        if (keys.indexOf(settingsPageWeb) < 0) {
+            settingsPageWeb = "main";
+        }
+
+        for (const key of keys) {
+
+            before[key] = settingsPages[key].style.display;
+            settingsPages[key].style.display = key === settingsPageWeb ? "flex" : "none";
+        }
+
+        settingsWebAct = true;
+
+        try {
+            return fn();
+        } finally {
+
+            settingsWebAct = false;
+
+            for (const key of keys) {
+                settingsPages[key].style.display = before[key];
+            }
+        }
+    }
+
     let startDropRow = null;
 
     // The collapsible top action menu and its toggle in the header
@@ -10746,7 +10811,7 @@
 
         if (more > 0) {
 
-            options.push({ label: "Play all after this song", ring: true, fn: function () {
+            options.push({ label: leftOutAllLabel(more), ring: true, fn: function () {
                 addLeftOutRunNext(song);
             } });
         }
@@ -15886,6 +15951,13 @@
     // What a tap on a song the filters leave out asks about, the same words
     // in the player and the web view. more: how many left out songs follow
     // it in the list
+    // The name of the choice that puts a left out song and the left out
+    // songs after it next, with how many they are, so it is not taken for
+    // Play after this song said twice
+    function leftOutAllLabel(more) {
+        return "Play all " + (more + 1) + " after this song";
+    }
+
     function leftOutText(title, more) {
 
         const after = more === 1 ? "the song after it" : "the " + more + " songs after it";
@@ -15894,7 +15966,7 @@
             + " then the queue goes on as it was. Play from here plays on down the list from it"
             + (more > 0 ? ", " + after + " the filters leave out too." : ".")
             + " Play after this song puts it right after the song playing"
-            + (more > 0 ? ", Play all after this song it and " + after + "." : ".");
+            + (more > 0 ? ", " + leftOutAllLabel(more) + " it and " + after + "." : ".");
     }
 
     // The same for a song of the Sets view, where the set goes on from it
@@ -47582,6 +47654,7 @@
                 imp: el.dataset.hostImport === "1",
                 wide: ownStyle(el, "textAlign") === "left",
                 full: el.dataset.hostFull === "1",
+                log: el.dataset.hostLog === "1",
                 copy: typeof el.__copyText === "function" ? String(el.__copyText() || "") : undefined
             });
             return;
@@ -47842,12 +47915,19 @@
         }
 
         const items = [];
-
-        if (root) {
+        const walk = function () {
 
             Array.from(root.children).forEach(function (k, i) {
                 hostWalk(k, items, name + ":" + i);
             });
+        };
+
+        // The settings on the page the web view's copy is on, not the one
+        // the phone shows
+        if (root && name === "settings") {
+            asWebSettings(walk);
+        } else if (root) {
+            walk();
         }
 
         // Closed on the phone by picking a playlist a moment ago, closed in
@@ -47866,6 +47946,20 @@
         }
 
         return { name: name, items: items, close: close, print: print };
+    }
+
+    // Something a web view did in its copy of a panel carried out. In the
+    // settings with the pages laid out as the copy has them, the others as
+    // they are
+    function hostPanelAct(id, fn) {
+
+        if (/^settings:/.test(String(id || ""))) {
+
+            asWebSettings(fn);
+            return;
+        }
+
+        fn();
     }
 
     // Find a control the web view picked from a panel copy. Only one the
@@ -51690,34 +51784,45 @@
             removeFromQueue(Number(arg));
         } else if (cmd === "hclick") {
 
-            const el = hostElement(arg);
+            // Found and tapped with the settings laid out as the web view's
+            // copy has them, its own page, which the place names
+            hostPanelAct(arg, function () {
 
-            if (el) {
-                el.click();
-            }
+                const el = hostElement(arg);
+
+                if (el) {
+                    el.click();
+                }
+            });
         } else if (cmd === "hcolor") {
 
             // A color picked in the web view, for a swatch in the settings
-            const el = arg ? hostElement(arg.id) : null;
+            hostPanelAct(arg ? arg.id : "", function () {
 
-            if (el && typeof el.__setColor === "function") {
-                el.__setColor(String(arg.color || ""), Number(arg.alpha));
-            }
+                const el = arg ? hostElement(arg.id) : null;
+
+                if (el && typeof el.__setColor === "function") {
+                    el.__setColor(String(arg.color || ""), Number(arg.alpha));
+                }
+            });
         } else if (cmd === "hset") {
 
-            const el = arg ? hostElement(arg.id) : null;
+            hostPanelAct(arg ? arg.id : "", function () {
 
-            if (el) {
+                const el = arg ? hostElement(arg.id) : null;
 
-                if (el.type === "checkbox") {
-                    el.checked = arg.value === true;
-                } else {
-                    el.value = arg.value === null || arg.value === undefined ? "" : String(arg.value);
+                if (el) {
+
+                    if (el.type === "checkbox") {
+                        el.checked = arg.value === true;
+                    } else {
+                        el.value = arg.value === null || arg.value === undefined ? "" : String(arg.value);
+                    }
+
+                    el.dispatchEvent(new Event("input", { bubbles: true }));
+                    el.dispatchEvent(new Event("change", { bubbles: true }));
                 }
-
-                el.dispatchEvent(new Event("input", { bubbles: true }));
-                el.dispatchEvent(new Event("change", { bubbles: true }));
-            }
+            });
         } else if (cmd === "vocals") {
 
             const value = arg === "vocal" || arg === "instrumental" ? arg : "all";
@@ -51732,11 +51837,12 @@
         } else if (cmd === "together") {
 
             // On and off, as the button here does. Not set up, the settings
-            // page, which the web view draws as the phone shows it
+            // page, here and in the web view's copy
             if (syncToggle()) {
 
                 openSettings();
                 showSettingsPage("together");
+                settingsPageWeb = "together";
             }
 
             publishHostSoon();
@@ -51757,14 +51863,18 @@
             syncRenameRoom(String(arg || ""));
         } else if (cmd === "togetherSettings") {
 
-            openSettings();
-            showSettingsPage("together");
+            // The page the web view's copy of the settings opens on, the
+            // phone's own settings stay as they are
+            settingsPageWeb = "together";
         } else if (cmd === "soundLive") {
 
-            // The web view draws the settings page the phone shows, so the
-            // editor is opened here and the web view shows the settings
+            // The editor opened on the web view's copy of the settings,
+            // which it then shows. The phone's own page stays where it is
             if (startSoundLive() && openSoundEditor) {
-                openSoundEditor("live");
+
+                asWebSettings(function () {
+                    openSoundEditor("live");
+                });
             }
         } else if (cmd === "night") {
             setNight(typeof arg === "boolean" ? arg : undefined);
@@ -60962,8 +61072,11 @@
 
         const copyLogBtn = makeButton("Copy debug log", "transparent", ACCENT, copyDebugLog);
 
-        // A web view copies the phone's log into its own browser
-        copyLogBtn.__copyText = debugLogText;
+        // A web view gets the phone's log when its copy of this button is
+        // tapped, as a download of its own. Not sent along with the copy of
+        // the settings: a night's log is over a megabyte, and went out with
+        // every reading of the page, every two seconds
+        copyLogBtn.dataset.hostLog = "1";
 
         // Beside it, starting the log again. From the web view's copy of the
         // settings too, where copying has no clipboard to go to
@@ -64564,8 +64677,12 @@
                 soundEditKey = "";
                 soundEditBox.textContent = "";
 
+                if (settingsPageWeb === "soundedit") {
+                    settingsPageWeb = "sound";
+                }
+
                 if (settingsPageNow === "soundedit") {
-                    showSettingsPage("sound");
+                    showPhoneSettingsPage("sound");
                 }
 
                 return;
@@ -67687,6 +67804,15 @@
     // The export as the text of the file, written the same way as on the
     // phone, for the app to hand the browser as a download
     function hostExportText(kind) {
+
+        // The debug log, for a web view to copy or save in its own browser
+        if (kind === "log") {
+
+            return {
+                name: "mureka-player-log-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".txt",
+                text: debugLogText()
+            };
+        }
 
         const data = collectUserData(kind === "songs" || kind === "library" || kind === "queue" ? kind : "settings");
 
@@ -98195,6 +98321,13 @@
     // What a tap on a song the filters leave out asks about, the same words
     // in the player and the web view. more: how many left out songs follow
     // it in the list
+    // The name of the choice that puts a left out song and the left out
+    // songs after it next, with how many they are, so it is not taken for
+    // Play after this song said twice
+    function leftOutAllLabel(more) {
+        return "Play all " + (more + 1) + " after this song";
+    }
+
     function leftOutText(title, more) {
 
         const after = more === 1 ? "the song after it" : "the " + more + " songs after it";
@@ -98203,7 +98336,7 @@
             + " then the queue goes on as it was. Play from here plays on down the list from it"
             + (more > 0 ? ", " + after + " the filters leave out too." : ".")
             + " Play after this song puts it right after the song playing"
-            + (more > 0 ? ", Play all after this song it and " + after + "." : ".");
+            + (more > 0 ? ", " + leftOutAllLabel(more) + " it and " + after + "." : ".");
     }
 
     // The same for a song of the Sets view, where the set goes on from it
@@ -111199,7 +111332,7 @@
 
         // Only when more left out songs follow it
         if (song.more > 0) {
-            choices.push({ icon: "listPlusTop", label: "Play all after this song", cls: "inset", fn: function () {
+            choices.push({ icon: "listPlusTop", label: leftOutAllLabel(song.more), cls: "inset", fn: function () {
 
                 closeSongMenu();
                 send("playNextRun", song.id);
@@ -114283,6 +114416,15 @@
                     setTimeout(function () {
                         btn.textContent = node.s || "?";
                     }, 1200);
+                    return;
+                }
+
+                // The phone's debug log, fetched when asked for and copied
+                // or saved here, in this browser. On the app's own screen
+                // this browser is the phone, which copies it itself
+                if (node.log === true && !appScreen) {
+
+                    logChoice(node.id);
                     return;
                 }
 
@@ -122400,6 +122542,86 @@
             });
         }).catch(function () {
             toast("Could not get the export from the Android device", "bad");
+        });
+    }
+
+    // Where the phone's debug log goes: a file or the clipboard of this
+    // browser, or the phone's own clipboard as its button does there
+    function logChoice(buttonId) {
+
+        openChoice("Debug log to", [
+            { icon: "download", label: "A file in this browser", fn: function () {
+
+                closeSongMenu();
+                logHere(false);
+            } },
+            { icon: "link", label: "This browser's clipboard", fn: function () {
+
+                closeSongMenu();
+                logHere(true);
+            } },
+            { icon: "speaker", label: "The Android device's clipboard", fn: function () {
+
+                closeSongMenu();
+                panelAction("hclick", buttonId);
+            } }
+        ]);
+    }
+
+    // The phone's debug log fetched, this web view's own log put after it,
+    // and the two saved as a file or copied. Getting a night's log takes a
+    // moment, and a browser copies only straight from a tap, so a second
+    // tap copies it once it is here
+    function logHere(copy) {
+
+        toast("Getting the debug log from the Android device", "wait", 20000);
+
+        fetch("/download/log.txt?kind=log", { cache: "no-store" }).then(function (res) {
+
+            if (!res.ok) {
+                throw new Error("HTTP " + res.status);
+            }
+
+            return res.text();
+        }).then(function (got) {
+
+            // An app older than this page answers with the settings
+            if (got.slice(0, 14) !== "Mureka Player ") {
+                throw new Error("not a log");
+            }
+
+            const text = got + "\n\nThis web view's log:\n" + debugText();
+            const kb = Math.max(1, Math.round(text.length / 1024));
+
+            if (copy) {
+
+                toast("Ready to copy", "ok");
+                askConfirm("The debug log is here, " + kb + " kB of text. Copy it to the clipboard?", "Copy", false, function () {
+
+                    const ok = copyText(text);
+
+                    toast(ok ? "Debug log copied, " + kb + " kB" : "This browser could not copy it, save it as a file instead", ok ? "ok" : "bad");
+                });
+
+                return;
+            }
+
+            const name = "mureka-player-log-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".txt";
+            const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+            const a = document.createElement("a");
+
+            a.href = url;
+            a.download = name;
+            a.rel = "noopener";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(function () {
+                URL.revokeObjectURL(url);
+            }, 60000);
+            toast("Saved " + name + ", " + kb + " kB", "ok", 4000);
+        }).catch(function () {
+            toast("Could not get the debug log from the Android device", "bad");
         });
     }
 

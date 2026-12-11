@@ -13163,6 +13163,13 @@
     // What a tap on a song the filters leave out asks about, the same words
     // in the player and the web view. more: how many left out songs follow
     // it in the list
+    // The name of the choice that puts a left out song and the left out
+    // songs after it next, with how many they are, so it is not taken for
+    // Play after this song said twice
+    function leftOutAllLabel(more) {
+        return "Play all " + (more + 1) + " after this song";
+    }
+
     function leftOutText(title, more) {
 
         const after = more === 1 ? "the song after it" : "the " + more + " songs after it";
@@ -13171,7 +13178,7 @@
             + " then the queue goes on as it was. Play from here plays on down the list from it"
             + (more > 0 ? ", " + after + " the filters leave out too." : ".")
             + " Play after this song puts it right after the song playing"
-            + (more > 0 ? ", Play all after this song it and " + after + "." : ".");
+            + (more > 0 ? ", " + leftOutAllLabel(more) + " it and " + after + "." : ".");
     }
 
     // The same for a song of the Sets view, where the set goes on from it
@@ -26167,7 +26174,7 @@
 
         // Only when more left out songs follow it
         if (song.more > 0) {
-            choices.push({ icon: "listPlusTop", label: "Play all after this song", cls: "inset", fn: function () {
+            choices.push({ icon: "listPlusTop", label: leftOutAllLabel(song.more), cls: "inset", fn: function () {
 
                 closeSongMenu();
                 send("playNextRun", song.id);
@@ -29251,6 +29258,15 @@
                     setTimeout(function () {
                         btn.textContent = node.s || "?";
                     }, 1200);
+                    return;
+                }
+
+                // The phone's debug log, fetched when asked for and copied
+                // or saved here, in this browser. On the app's own screen
+                // this browser is the phone, which copies it itself
+                if (node.log === true && !appScreen) {
+
+                    logChoice(node.id);
                     return;
                 }
 
@@ -37368,6 +37384,86 @@
             });
         }).catch(function () {
             toast("Could not get the export from the Android device", "bad");
+        });
+    }
+
+    // Where the phone's debug log goes: a file or the clipboard of this
+    // browser, or the phone's own clipboard as its button does there
+    function logChoice(buttonId) {
+
+        openChoice("Debug log to", [
+            { icon: "download", label: "A file in this browser", fn: function () {
+
+                closeSongMenu();
+                logHere(false);
+            } },
+            { icon: "link", label: "This browser's clipboard", fn: function () {
+
+                closeSongMenu();
+                logHere(true);
+            } },
+            { icon: "speaker", label: "The Android device's clipboard", fn: function () {
+
+                closeSongMenu();
+                panelAction("hclick", buttonId);
+            } }
+        ]);
+    }
+
+    // The phone's debug log fetched, this web view's own log put after it,
+    // and the two saved as a file or copied. Getting a night's log takes a
+    // moment, and a browser copies only straight from a tap, so a second
+    // tap copies it once it is here
+    function logHere(copy) {
+
+        toast("Getting the debug log from the Android device", "wait", 20000);
+
+        fetch("/download/log.txt?kind=log", { cache: "no-store" }).then(function (res) {
+
+            if (!res.ok) {
+                throw new Error("HTTP " + res.status);
+            }
+
+            return res.text();
+        }).then(function (got) {
+
+            // An app older than this page answers with the settings
+            if (got.slice(0, 14) !== "Mureka Player ") {
+                throw new Error("not a log");
+            }
+
+            const text = got + "\n\nThis web view's log:\n" + debugText();
+            const kb = Math.max(1, Math.round(text.length / 1024));
+
+            if (copy) {
+
+                toast("Ready to copy", "ok");
+                askConfirm("The debug log is here, " + kb + " kB of text. Copy it to the clipboard?", "Copy", false, function () {
+
+                    const ok = copyText(text);
+
+                    toast(ok ? "Debug log copied, " + kb + " kB" : "This browser could not copy it, save it as a file instead", ok ? "ok" : "bad");
+                });
+
+                return;
+            }
+
+            const name = "mureka-player-log-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".txt";
+            const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+            const a = document.createElement("a");
+
+            a.href = url;
+            a.download = name;
+            a.rel = "noopener";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(function () {
+                URL.revokeObjectURL(url);
+            }, 60000);
+            toast("Saved " + name + ", " + kb + " kB", "ok", 4000);
+        }).catch(function () {
+            toast("Could not get the debug log from the Android device", "bad");
         });
     }
 

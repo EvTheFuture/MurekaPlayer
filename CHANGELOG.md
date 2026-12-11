@@ -4,6 +4,22 @@
 
 In development.
 
+- **Debug log no longer rides along.** The web view's copy of the
+  Developer page carried the whole debug log, for its Copy debug log
+  button. With the log at 12000 lines that was over a megabyte sent with
+  every reading of the page, every two seconds: the phone fell behind,
+  the web view lost it, and the copy there failed. The log is now
+  fetched only when the button is tapped, and goes to a file in the
+  browser, to the browser's clipboard after a second tap, or to the
+  phone's clipboard. This web view's own log is put after it.
+- **Settings pages apart.** The web view's copy of the settings has a
+  place of its own: opening a page there no longer turns the page on
+  the phone, nor the other way round. The copy stays on its page when
+  it is opened again. Switches and values are still the same ones.
+- **Play all N after this song.** The choice that puts a song the
+  filters leave out and the left out songs after it next now says how
+  many they are, as Play all 12 after this song, so it is not taken for
+  Play after this song said twice.
 - **Filters off, not named.** With Filters switched off, the bar under
   the search still named the chosen genres and moods as if they filtered
   the list. They are now named only while the filters are on, as the

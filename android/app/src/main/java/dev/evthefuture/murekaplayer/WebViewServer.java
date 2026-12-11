@@ -1708,8 +1708,12 @@ final class WebViewServer {
 
         markPoll();
 
-        String kind = "songs".equals(asked) || "library".equals(asked) || "queue".equals(asked) ? asked : "settings";
-        String json = Hub.request("__murekaHostExportText", JSONObject.quote(kind), "library".equals(kind) ? 30000 : 4000);
+        // The debug log goes the same way, as plain text: a night's log is
+        // over a megabyte, so it is waited for longer too
+        boolean log = "log".equals(asked);
+        String kind = log || "songs".equals(asked) || "library".equals(asked) || "queue".equals(asked) ? asked : "settings";
+        String json = Hub.request("__murekaHostExportText", JSONObject.quote(kind),
+            "library".equals(kind) ? 30000 : (log ? 20000 : 4000));
         String text;
         String name;
 
@@ -1718,7 +1722,7 @@ final class WebViewServer {
             JSONObject o = new JSONObject(json);
 
             text = o.getString("text");
-            name = o.optString("name", "mureka-player.json");
+            name = o.optString("name", log ? "mureka-player-log.txt" : "mureka-player.json");
         } catch (JSONException e) {
 
             send(out, 503, "text/plain", bytes("The phone did not give the file"));
@@ -1726,15 +1730,16 @@ final class WebViewServer {
         }
 
         String clean = wantedName == null ? "" : wantedName.replaceAll("[\\\\/:*?\"<>|\\r\\n]+", "_").trim();
+        String ending = log ? ".txt" : ".json";
 
         if (!clean.isEmpty()) {
-            name = clean.toLowerCase(Locale.ROOT).endsWith(".json") ? clean : clean + ".json";
+            name = clean.toLowerCase(Locale.ROOT).endsWith(ending) ? clean : clean + ending;
         }
 
         byte[] body = text.getBytes(StandardCharsets.UTF_8);
         String ascii = name.replaceAll("[^\\x20-\\x7e]", "_").replace("\"", "_");
         // The plain form of the name only, which every browser reads
-        String head = "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
+        String head = "HTTP/1.1 200 OK\r\nContent-Type: " + (log ? "text/plain" : "application/json") + "; charset=utf-8\r\n"
             + "Content-Disposition: attachment; filename=\"" + ascii + "\"\r\n"
             + "Content-Length: " + body.length + "\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n";
 

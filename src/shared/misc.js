@@ -631,6 +631,13 @@
     // What a tap on a song the filters leave out asks about, the same words
     // in the player and the web view. more: how many left out songs follow
     // it in the list
+    // The name of the choice that puts a left out song and the left out
+    // songs after it next, with how many they are, so it is not taken for
+    // Play after this song said twice
+    function leftOutAllLabel(more) {
+        return "Play all " + (more + 1) + " after this song";
+    }
+
     function leftOutText(title, more) {
 
         const after = more === 1 ? "the song after it" : "the " + more + " songs after it";
@@ -639,7 +646,7 @@
             + " then the queue goes on as it was. Play from here plays on down the list from it"
             + (more > 0 ? ", " + after + " the filters leave out too." : ".")
             + " Play after this song puts it right after the song playing"
-            + (more > 0 ? ", Play all after this song it and " + after + "." : ".");
+            + (more > 0 ? ", " + leftOutAllLabel(more) + " it and " + after + "." : ".");
     }
 
     // The same for a song of the Sets view, where the set goes on from it
