@@ -4,6 +4,12 @@
 
 In development.
 
+- **Beeps follow the volume.** With More volume steps on, the beeps of the
+  Android device, for setting the delay by ear and for measuring with a
+  microphone, came out at one level whatever the volume: the player's
+  own share of the volume is put on the song, and the beeps went past
+  it. They now take that share too, so the volume set in the measuring
+  box is heard in them as it would be in the music.
 - **New song waits for its file.** Mureka listed a new song as made, with
   its length, while its file still answered HTTP 403, so the song was
   played at once, could not be, and was skipped. A song seen being

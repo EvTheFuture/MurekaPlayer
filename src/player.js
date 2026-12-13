@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.431";
+    const VERSION = "2.0.1.432";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -44506,8 +44506,11 @@
         hostBeepAt = next;
 
         // Where the song comes into the sound profile, so the beep goes the
-        // same way out, through the same engines and their delays
-        beepTone(ctx, ctx.currentTime + (next - pos) / (audio.playbackRate || 1), hostBeepHz, 0.5,
+        // same way out, through the same engines and their delays. As loud
+        // as the music would be: the player's own share of the more volume
+        // steps is put on the song itself, before here, so the beep takes
+        // it too, or the volume asked for would not be heard in the beeps
+        beepTone(ctx, ctx.currentTime + (next - pos) / (audio.playbackRate || 1), hostBeepHz, 0.5 * fineGain,
             ctx === fxCtx && fxCut ? fxCut : ctx.destination);
     }
 
