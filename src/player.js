@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.430";
+    const VERSION = "2.0.1.431";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -1981,6 +1981,17 @@
     let packSeq = 0;
     const packWaiting = new Map();
     const packWritten = new Map();
+
+    // Mureka lists a new song with its length a while before its file can
+    // be read, the file answers 403 until then. A song seen being generated
+    // here, in pendingHeld, is taken as ready only once its file has
+    // answered, in pendingFileOk; pendingFileNote has since when one is
+    // waited for. Kept up here as the test for a usable song reads them,
+    // and that runs as the cache loads
+    const pendingHeld = new Set();
+    const pendingFileOk = new Set();
+    const pendingFileNote = new Map();
+    const PENDING_FILE_GIVE_UP_MS = 10 * 60 * 1000;
 
     let cache = loadCache();
 
@@ -6001,11 +6012,107 @@
     // into the library and picked up by a later load once it has finished
     function isUsableSong(s) {
 
+        if (!hasSongLength(s)) {
+            return false;
+        }
+
+        // One seen being generated here: only once its file has answered,
+        // Mureka gives the length before the file can be read
+        const id = String(s.song_id);
+
+        return !pendingHeld.has(id) || pendingFileOk.has(id);
+    }
+
+    // Whether Mureka gives a song's length, as it does once it is made
+    function hasSongLength(s) {
+
         if (!s || s.song_id === undefined || s.song_id === null) {
             return false;
         }
 
         return typeof s.duration_milliseconds === "number" && s.duration_milliseconds > 0;
+    }
+
+    // A song seen being generated no longer waited for: in the library, or
+    // dropped by Mureka
+    function pendingFileForget(id) {
+
+        pendingHeld.delete(id);
+        pendingFileOk.delete(id);
+        pendingFileNote.delete(id);
+    }
+
+    // Whether the file of a song Mureka now gives a length for can be read,
+    // asked past the browser's cache, as an answer kept from before the
+    // file was there is no use. Only the answer's first line is wanted, the
+    // rest is let go. Said in the log once it is waited for and once it is
+    // there. After ten minutes without it the song is taken as ready
+    // anyway, and fails or plays as any other
+    async function pendingFileCheck(s) {
+
+        const id = String(s.song_id);
+
+        if (pendingFileOk.has(id)) {
+            return;
+        }
+
+        const title = s.title || "Untitled";
+        let note = pendingFileNote.get(id);
+
+        if (!note) {
+
+            note = { at: Date.now(), said: false };
+            pendingFileNote.set(id, note);
+        }
+
+        const url = s.mp3_url ? songUrl(s) : "";
+        let answer = "no file named";
+
+        if (url) {
+
+            const stop = typeof AbortController !== "undefined" ? new AbortController() : null;
+
+            try {
+
+                const res = await timedFetch(url, stop ? { cache: "no-store", signal: stop.signal } : { cache: "no-store" }, 8000);
+
+                answer = res ? "HTTP " + res.status : "no answer";
+
+                if (res && res.ok) {
+                    answer = "";
+                }
+            } catch (e) {
+                answer = "no answer, " + errText(e);
+            }
+
+            if (stop) {
+                stop.abort();
+            }
+        }
+
+        const waited = Math.round((Date.now() - note.at) / 1000);
+
+        if (!answer) {
+
+            pendingFileOk.add(id);
+            dbgLog("Feed", title + " (" + id + "): its file can be read" + (note.said ? ", " + waited + " s after Mureka listed it as made" : ""));
+            return;
+        }
+
+        if (!note.said) {
+
+            note.said = true;
+            dbgLog("Feed", title + " (" + id + "): Mureka lists it as made, " + formatTime(s.duration_milliseconds / 1000)
+                + " long, but its file cannot be read yet (" + answer + "), waited for. File " + String(s.mp3_url || "none")
+                + ", generate_state " + (s.generate_state === undefined ? "none" : s.generate_state)
+                + (s.stream_key ? ", still with a stream key" : ""));
+        }
+
+        if (Date.now() - note.at > PENDING_FILE_GIVE_UP_MS) {
+
+            pendingFileOk.add(id);
+            dbgLog("Feed", title + " (" + id + "): its file still cannot be read after " + waited + " s (" + answer + "), taken as made anyway");
+        }
     }
 
     // A song's moving cover as Mureka sends it: song_cover_task_used holds
@@ -23194,7 +23301,18 @@
                 cachingIds.add(song.song_id);
                 repaintCacheDot(song);
 
-                const got = await timedFetch(direct);
+                let got = await timedFetch(direct);
+
+                // Refused, not gone: asked once more past the browser's
+                // cache, which may hold the refusal from before a new
+                // song's file was there
+                if (got && !got.ok && got.status !== 404) {
+
+                    dbgLog("Song", "the file of " + song.song_id + " answers HTTP " + got.status + ", asked again past the browser's cache");
+                    got = await timedFetch(direct, { cache: "reload" });
+                    dbgLog("Song", "the file of " + song.song_id + " then answers " + (got ? "HTTP " + got.status : "nothing"));
+                }
+
                 const net = got && got.ok ? await wholeDownload(song, got) : got;
 
                 // Only a 404 proves the file is gone. Anything else can be a
@@ -26333,6 +26451,7 @@
         const copy = trim(s);
 
         copy.__pending = true;
+        pendingHeld.add(id);
 
         const entry = pendingSongs.get(id);
 
@@ -28488,6 +28607,7 @@
             }
 
             pendingSongs.delete(id);
+            pendingFileForget(id);
             pendingStamp += 1;
             done.push(song);
 
@@ -28744,6 +28864,11 @@
                     continue;
                 }
 
+                // Listed with its length: ready once its file answers too
+                if (hasSongLength(s)) {
+                    await pendingFileCheck(s);
+                }
+
                 if (isUsableSong(s)) {
                     ready.push(trim(s));
                 } else {
@@ -28762,6 +28887,7 @@
                 if (entry.misses >= 3) {
 
                     pendingSongs.delete(id);
+                    pendingFileForget(id);
                     pendingPlay.delete(id);
                     pendingStamp += 1;
                     dbgLog("Feed", "no longer generating, not on the list: " + id);

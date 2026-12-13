@@ -4,6 +4,15 @@
 
 In development.
 
+- **New song waits for its file.** Mureka listed a new song as made, with
+  its length, while its file still answered HTTP 403, so the song was
+  played at once, could not be, and was skipped. A song seen being
+  generated is now taken as ready only once its file can be read, asked
+  past the browser's cache every five seconds, and shows as generating
+  until then; after ten minutes it is taken as made anyway. A song whose
+  file is refused when played is asked for once more past the browser's
+  cache. The log says what Mureka listed, what the file answered and how
+  long it took.
 - **Remix part heard where the music plays.** In the web view, the
   preview while choosing the part of a song to remix always played in
   the browser, silent on the Android device and its Bluetooth, though it
