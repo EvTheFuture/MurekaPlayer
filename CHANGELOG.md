@@ -4,6 +4,13 @@
 
 In development.
 
+- **Shift and arrow on a volume slider.** In the web view, Shift with
+  arrow up or down goes a whole step of Android's, but not while a
+  volume slider had the keys, as in the volume box once its slider was
+  touched: the slider took the arrow itself and went one of its own
+  small steps. It now goes the whole step there too, for the volume
+  that slider is for, also in the measuring box. With the More steps
+  tick box ticked last, the volume keys work as well.
 - **Beeps follow the volume.** With More volume steps on, the beeps of the
   Android device, for setting the delay by ear and for measuring with a
   microphone, came out at one level whatever the volume: the player's

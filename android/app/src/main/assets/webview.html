@@ -27666,6 +27666,9 @@
             volSetFor(target(), Number(slider.value), true);
         });
 
+        // Whose volume it is, for Shift with an arrow while it has the keys
+        slider.__volTarget = target;
+
         const nudge = function (by) {
 
             const x = target();
@@ -28182,14 +28185,20 @@
     // finer levels between: the next level a step of Android's sits at, as
     // the app puts each on a whole percent. Without more steps a step is a
     // step already
-    function volWholeStep(by) {
+    function volWholeStep(by, own) {
 
-        const t = volTarget();
-        const now = volLevel();
+        const t = own || volTarget();
+        const now = own ? volLevelOf(own) : volLevel();
 
         if (t.kind !== "phone" || !volFineOn() || now < 0) {
 
-            volNudge(by);
+            // A slider's own volume, a step as its arrows beside it take
+            if (own && now >= 0) {
+                volSetFor(own, now + by * (own.kind === "phone" ? 1 : 5), true);
+            } else if (!own) {
+                volNudge(by);
+            }
+
             return;
         }
 
@@ -28221,12 +28230,22 @@
         volSay();
     }
 
-    // Volume from the keyboard, also the keys a media keyboard sends
-    function volumeKey(key, onSlider, shift) {
+    // Volume from the keyboard, also the keys a media keyboard sends. at is
+    // what has the keys
+    function volumeKey(key, onSlider, shift, at) {
 
         if (key === "m" || key === "AudioVolumeMute") {
 
             volMute();
+            return true;
+        }
+
+        // With Shift the arrows go a whole step of the phone, on a volume
+        // slider too, there for the volume that slider is for: the slider
+        // itself knows nothing of Shift and would go one of its own
+        if (onSlider && shift && (key === "ArrowUp" || key === "ArrowDown")) {
+
+            volWholeStep(key === "ArrowUp" ? 1 : -1, at && typeof at.__volTarget === "function" ? at.__volTarget() : null);
             return true;
         }
 
@@ -35076,6 +35095,11 @@
             moving = false;
             volSetFor(t, Number(bar.value), true);
         });
+
+        // Whose volume it is, for Shift with an arrow while it has the keys
+        bar.__volTarget = function () {
+            return t;
+        };
 
         const nudge = function (by) {
 
@@ -44810,7 +44834,11 @@
         // key is the field's own
         const onSlider = typing && !!target.classList && target.classList.contains("volSlider");
 
-        if ((!typing || onSlider) && volumeKey(ev.key, onSlider, ev.shiftKey)) {
+        // A tick box has no use for these keys, so they work with one
+        // ticked last too, as More steps in the volume box
+        const onBox = typing && target.tagName === "INPUT" && target.type === "checkbox";
+
+        if ((!typing || onSlider || onBox) && volumeKey(ev.key, onSlider, ev.shiftKey, target)) {
 
             ev.preventDefault();
             return;
