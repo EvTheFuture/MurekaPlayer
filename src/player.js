@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.433";
+    const VERSION = "2.0.1.434";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -74705,6 +74705,10 @@
             characterName: createText(x.characterName, 80),
             remix: createCleanRemix(x.remix),
             remixName: createText(x.remixName, 120),
+
+            // The title put in for the song chosen to remix, so the next
+            // song chosen replaces it while it stands as it was put
+            remixTitle: createText(x.remixTitle, CREATE_TITLE_MAX),
             remixStyle: createText(x.remixStyle, CREATE_STYLE_MAX),
             remixSource: createCleanSource(x.remixSource),
             remixVia: CREATE_REMIX_VIA.indexOf(x.remixVia) >= 0 ? x.remixVia : "",
@@ -79862,6 +79866,17 @@
             changes.stylePromptText = "";
         }
 
+        // The title as Mureka's own page names a remix, put in while none
+        // is written or the one put in for the song chosen before still
+        // stands. A title written by hand is kept
+        const title = createRemixTitle(used);
+
+        if (title && (!d.title.trim() || (d.remixTitle && d.title === d.remixTitle))) {
+
+            changes.title = title;
+            changes.remixTitle = title;
+        }
+
         changeCreateDraft(changes);
         setCreateNote("Remixing " + (used.name || "the song")
             + (used.cut ? ", its first " + Math.round(used.remix.trim_end_ms / 60000) + " minutes, as far as Mureka goes" : "")
@@ -79869,6 +79884,23 @@
             + (used.style ? "\nMureka hears: " + used.style : ""));
 
         return true;
+    }
+
+    // The title for a remix: Mureka's own, the song's name with (Remix)
+    // after it, or made the same way from the name. Too long for a title,
+    // the name is cut and the ending kept
+    function createRemixTitle(used) {
+
+        const own = String(used.remix && used.remix.title || "").trim();
+        const raw = own || (used.name ? String(used.name).trim() + "(Remix)" : "");
+
+        if (raw.length <= CREATE_TITLE_MAX) {
+            return raw;
+        }
+
+        const tail = /\(Remix\)$/i.test(raw) ? raw.slice(-7) : "";
+
+        return raw.slice(0, raw.length - tail.length).slice(0, CREATE_TITLE_MAX - tail.length).trim() + tail;
     }
 
     function createResourceRow(r) {

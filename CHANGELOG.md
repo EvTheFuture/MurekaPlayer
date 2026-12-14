@@ -4,6 +4,12 @@
 
 In development.
 
+- **Remix sets the title.** Choosing a song to remix in Create, from the
+  uploaded songs, the library or a new upload, on the phone and in the
+  web view, puts its title in too, as Mureka's own page names a remix:
+  the song's name with (Remix) after it. Only while no title is written,
+  or the one put in for the song chosen before still stands; a title
+  written by hand is kept.
 - **Shift and arrow on a volume slider.** In the web view, Shift with
   arrow up or down goes a whole step of Android's, but not while a
   volume slider had the keys, as in the volume box once its slider was
