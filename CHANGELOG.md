@@ -4,6 +4,12 @@
 
 In development.
 
+- **Uploads read more files.** A song to upload in Create is first read
+  for its length, and when Safari would not play the file as picked
+  ("the browser cannot play the file") the upload stopped there. It now
+  tries again with the file typed by its ending, and then decodes it
+  whole, which reads files Safari will not play from a picked file. The
+  log says the file's name, type and size, and why each try failed.
 - **Remix sets the title.** Choosing a song to remix in Create, from the
   uploaded songs, the library or a new upload, on the phone and in the
   web view, puts its title in too, as Mureka's own page names a remix:

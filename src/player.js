@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.434";
+    const VERSION = "2.0.1.435";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -75642,8 +75642,72 @@
         return createRemixLimits;
     }
 
-    // How long an audio file plays, read by the browser
-    function createAudioLength(blob) {
+    // How long an audio file plays. First as the browser plays it, then,
+    // when it will not, with the file named by its ending: Safari plays a
+    // picked file only with a type it knows, and gives some none or a
+    // wrong one. Last decoded whole, which reads more files, Mureka taking
+    // what the browser can decode. Each try that fails says why in the log
+    async function createAudioLength(blob, ext) {
+
+        const fails = [];
+        const typed = ext === "mp3" ? "audio/mpeg" : (ext === "m4a" ? "audio/mp4" : (ext ? "audio/" + ext : ""));
+        const tries = [blob];
+
+        if (typed && blob.type !== typed) {
+            tries.push(new Blob([blob], { type: typed }));
+        }
+
+        for (const b of tries) {
+
+            try {
+                return await createAudioProbe(b);
+            } catch (e) {
+                fails.push((b.type || "no type") + ": " + errText(e));
+            }
+        }
+
+        try {
+            return await createAudioDecodeLength(blob);
+        } catch (e) {
+            fails.push("decoded: " + errText(e));
+        }
+
+        dbgLog("Create", "the song's length could not be read, " + fails.join("; "));
+        throw new Error("the browser cannot read the file as a song (" + fails[fails.length - 1] + ")");
+    }
+
+    // A file decoded whole and its length taken, the sound let go at once
+    async function createAudioDecodeLength(blob) {
+
+        const Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+
+        if (!Ctx) {
+            throw new Error("no sound engine");
+        }
+
+        const ctx = new Ctx(1, 1, 44100);
+        const bytes = await blob.arrayBuffer();
+        const buffer = await new Promise(function (resolve, reject) {
+
+            // The old Safari way with callbacks, the promise where there is one
+            const p = ctx.decodeAudioData(bytes, resolve, function (e) {
+                reject(e || new Error("not a sound file"));
+            });
+
+            if (p && typeof p.then === "function") {
+                p.then(resolve, reject);
+            }
+        });
+
+        if (!(buffer && buffer.duration > 0)) {
+            throw new Error("no length");
+        }
+
+        return buffer.duration * 1000;
+    }
+
+    // How long an audio file plays, read by the browser as it plays it
+    function createAudioProbe(blob) {
 
         return new Promise(function (resolve, reject) {
 
@@ -75671,7 +75735,10 @@
                 end(isFinite(s) && s > 0 ? resolve : reject, isFinite(s) && s > 0 ? s * 1000 : new Error("the file has no length"));
             });
             probe.addEventListener("error", function () {
-                end(reject, new Error("the browser cannot play the file"));
+
+                const err = probe.error;
+
+                end(reject, new Error("cannot play it" + (err ? ", code " + err.code + (err.message ? " " + err.message : "") : "")));
             });
             probe.src = url;
         });
@@ -75693,9 +75760,13 @@
 
         tell("Reading the song");
 
-        const ms = Math.round(await createAudioLength(blob));
         const found = /\.([a-z0-9]{2,4})$/i.exec(String(name || ""));
         const ext = found ? found[1].toLowerCase() : "mp3";
+
+        dbgLog("Create", "song to upload: " + String(name || "no name").slice(0, 80) + ", " + (blob.type || "no type")
+            + ", " + blob.size + " bytes");
+
+        const ms = Math.round(await createAudioLength(blob, ext));
         const type = blob.type && blob.type.indexOf("audio/") === 0 ? blob.type : (ext === "mp3" ? "audio/mpeg" : "audio/" + ext);
         const title = String(name || "").replace(/\.[^.]+$/, "").trim().slice(0, 100) || "Uploaded song";
 
