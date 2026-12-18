@@ -51,6 +51,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
@@ -118,6 +119,7 @@ public final class HotspotHelper {
     static final int CODE_SAFE_VOLUME = 10;
     static final int CODE_WIFI_LIST = 11;
     static final int CODE_WIFI_CONNECT = 12;
+    static final int CODE_COVER_ART = 13;
 
     // How long joining a saved Wi-Fi gets to be taken on by Android
     private static final long WIFI_CONNECT_WAIT_MS = 5000;
@@ -291,7 +293,57 @@ public final class HotspotHelper {
             return safeVolumeOff();
         }
 
+        if ("coverart".equals(what)) {
+            return coverArtState();
+        }
+
         return "unknown command";
+    }
+
+    // What Android's Bluetooth says about sending covers to a head unit:
+    // the lines of its dump about cover art, BIP and the image handles,
+    // and the AVRCP version in use. A head unit fetches a cover over a
+    // connection of its own beside the music's, and when that one is gone
+    // no cover arrives while the songs still change. Only the shell may
+    // read the dump. At most 40 lines, each cut to 200 places
+    private static String coverArtState() throws Exception {
+
+        List<String> lines = run("dumpsys", "bluetooth_manager");
+        StringBuilder out = new StringBuilder();
+        int kept = 0;
+        int after = 0;
+
+        for (String line : lines) {
+
+            String low = line.toLowerCase(Locale.ROOT);
+            boolean hit = low.contains("coverart") || low.contains("cover art") || low.contains("bip")
+                || low.contains("image handle") || low.contains("avrcp version") || low.contains("avrcpversion");
+
+            // A heading line takes the few lines under it along
+            if (hit) {
+                after = low.contains("coverart") || low.contains("cover art") ? 8 : 0;
+            } else if (after > 0) {
+                after -= 1;
+                hit = true;
+            }
+
+            if (!hit || line.trim().isEmpty()) {
+                continue;
+            }
+
+            out.append(line.length() > 200 ? line.substring(0, 200) : line).append('\n');
+            kept += 1;
+
+            if (kept >= 40) {
+                break;
+            }
+        }
+
+        if (kept == 0) {
+            return lines.isEmpty() ? "no dump" : "no cover art lines among " + lines.size() + " lines";
+        }
+
+        return out.toString().trim();
     }
 
     // Android's warning before loud music on headphones and Bluetooth taken
@@ -348,6 +400,8 @@ public final class HotspotHelper {
                         answer = handle("off", version, "");
                     } else if (code == CODE_SAFE_VOLUME) {
                         answer = handle("safevolume", version, "");
+                    } else if (code == CODE_COVER_ART) {
+                        answer = handle("coverart", version, "");
                     } else if (code == CODE_WIFI_LIST || code == CODE_WIFI_CONNECT) {
 
                         // scan, or the saved network's id, comes with the call

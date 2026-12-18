@@ -1248,6 +1248,37 @@ public class PlayerService extends Service implements Hub.Listener {
         } else {
             Hub.note("Cover", art != null ? "real cover sent" : "the real cover has not loaded, sent without one");
         }
+
+        noteCoverArtState();
+    }
+
+    // What Android's Bluetooth says about sending covers, read through the
+    // hotspot helper a moment after a cover went out, so the head unit has
+    // had time to ask for it. A head unit fetches a cover over a connection
+    // of its own beside the music's; this shows whether it is there
+    private void noteCoverArtState() {
+
+        final android.content.Context c = getApplicationContext();
+
+        new Thread(() -> {
+
+            try {
+                Thread.sleep(2500);
+            } catch (InterruptedException e) {
+                return;
+            }
+
+            String said = Hotspot.coverArtState(c);
+
+            if (said == null) {
+                Hub.note("Cover", "Android's cover art state cannot be read, the hotspot helper is not running");
+                return;
+            }
+
+            for (String line : said.split("\n")) {
+                Hub.note("Cover", "Android: " + line.trim());
+            }
+        }, "cover-art-state").start();
     }
 
     // How the loading cover went out, for the debug overlay

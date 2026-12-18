@@ -4,6 +4,13 @@
 
 In development.
 
+- **Cover art state in the log.** After the Developer page's buttons
+  that send the cover to the car again, the log now has what Android's
+  Bluetooth says about sending covers: its lines on cover art, BIP and
+  the image handles, read through the hotspot helper 2.5 s later. A car
+  fetches a cover over a connection of its own beside the music's; when
+  that one is gone, the songs still change but no cover comes. This
+  shows whether that is why.
 - **Uploads read more files.** A song to upload in Create is first read
   for its length, and when Safari would not play the file as picked
   ("the browser cannot play the file") the upload stopped there. It now

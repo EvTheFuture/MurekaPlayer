@@ -705,6 +705,19 @@ final class Hotspot {
         return ask(b, HotspotHelper.CODE_WIFI_LIST, scan ? "scan" : "");
     }
 
+    // What Android's Bluetooth says about sending covers, through the
+    // running helper only. Null without one. Not on the main thread
+    static String coverArtState(Context c) {
+
+        IBinder b = helperBinder;
+
+        if (b == null || !b.isBinderAlive() || "old".equals(helper(c))) {
+            return null;
+        }
+
+        return ask(b, HotspotHelper.CODE_COVER_ART, null);
+    }
+
     // Joins the saved network with this id, through the running helper when
     // there is one, else over wireless debugging. Not on the main thread
     static String wifiConnect(Context c, int id) {
