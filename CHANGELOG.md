@@ -4,6 +4,11 @@
 
 In development.
 
+- **Save debug log works in the app.** In the Android app, Save debug log
+  did nothing: the page in the app can neither share a file nor download
+  one, though the button said Saved. It now hands the log to the app,
+  which opens Android's own save dialog, as the exports do, and the file
+  is saved whole as plain text.
 - **Cover art state in the log.** After the Developer page's buttons
   that send the cover to the car again, the log now has what Android's
   Bluetooth says about sending covers: its lines on cover art, BIP and

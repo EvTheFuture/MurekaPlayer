@@ -426,7 +426,7 @@ final class PlayerWeb {
             ContentValues values = new ContentValues();
 
             values.put(MediaStore.Downloads.DISPLAY_NAME, name);
-            values.put(MediaStore.Downloads.MIME_TYPE, "application/json");
+            values.put(MediaStore.Downloads.MIME_TYPE, name != null && name.endsWith(".txt") ? "text/plain" : "application/json");
 
             try {
 

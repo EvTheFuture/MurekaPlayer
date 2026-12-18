@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.436";
+    const VERSION = "2.0.1.437";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -55855,6 +55855,15 @@
         const text = debugLogText();
         const name = "mureka-player-log-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".txt";
         const file = typeof File === "function" ? new File([text], name, { type: "text/plain" }) : null;
+
+        // In the app the page can neither share a file nor download one, so
+        // the app asks where it goes, with Android's own save dialog
+        if (hostSaveFile(name, text)) {
+
+            buttonDone(btn, "Saving", true);
+            dbgLog("Files", "debug log of " + Math.round(text.length / 1024) + " kB handed to the app to save");
+            return;
+        }
 
         if (file && navigator.canShare && navigator.share && navigator.canShare({ files: [file] })) {
 

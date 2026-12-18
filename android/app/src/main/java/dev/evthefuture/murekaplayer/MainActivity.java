@@ -526,7 +526,9 @@ public class MainActivity extends Activity implements PlayerWeb.Host, AppScreen.
         Intent pick = new Intent(Intent.ACTION_CREATE_DOCUMENT);
 
         pick.addCategory(Intent.CATEGORY_OPENABLE);
-        pick.setType("application/json");
+
+        // A debug log is plain text, the rest are exports
+        pick.setType(name != null && name.endsWith(".txt") ? "text/plain" : "application/json");
         pick.putExtra(Intent.EXTRA_TITLE, name);
 
         try {
