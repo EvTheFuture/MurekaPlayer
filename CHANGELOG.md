@@ -4,6 +4,12 @@
 
 In development.
 
+- **Whole cover art section in the log.** The lines from Android's
+  Bluetooth after the cover buttons now hold its cover art service's
+  part whole: the stored pictures counted (32 of 32 seen) with the first
+  two shown, and, after them, the head units connected to fetch covers,
+  which the first version cut off. Lines elsewhere about BIP or OBEX
+  come along.
 - **Save debug log works in the app.** In the Android app, Save debug log
   did nothing: the page in the app can neither share a file nor download
   one, though the button said Saved. It now hands the log to the app,

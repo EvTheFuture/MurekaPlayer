@@ -301,42 +301,68 @@ public final class HotspotHelper {
     }
 
     // What Android's Bluetooth says about sending covers to a head unit:
-    // the lines of its dump about cover art, BIP and the image handles,
-    // and the AVRCP version in use. A head unit fetches a cover over a
-    // connection of its own beside the music's, and when that one is gone
-    // no cover arrives while the songs still change. Only the shell may
-    // read the dump. At most 40 lines, each cut to 200 places
+    // the AVRCP version, and the cover art service's own part of the dump
+    // whole, its listening channel, the stored pictures counted rather
+    // than listed, and the head units connected to fetch covers. A head
+    // unit fetches a cover over a connection of its own beside the
+    // music's, and when that one is gone no cover arrives while the songs
+    // still change. Lines elsewhere about BIP or OBEX, the protocols it
+    // uses, come along. Only the shell may read the dump. At most 60
+    // lines, each cut to 200 places
     private static String coverArtState() throws Exception {
 
         List<String> lines = run("dumpsys", "bluetooth_manager");
         StringBuilder out = new StringBuilder();
         int kept = 0;
-        int after = 0;
+        int images = 0;
+        int inBlock = -1;
 
         for (String line : lines) {
 
             String low = line.toLowerCase(Locale.ROOT);
-            boolean hit = low.contains("coverart") || low.contains("cover art") || low.contains("bip")
-                || low.contains("image handle") || low.contains("avrcp version") || low.contains("avrcpversion");
+            int indent = indentOf(line);
+            boolean keep = false;
 
-            // A heading line takes the few lines under it along
-            if (hit) {
-                after = low.contains("coverart") || low.contains("cover art") ? 8 : 0;
-            } else if (after > 0) {
-                after -= 1;
-                hit = true;
+            if (low.contains("avrcpcoverartservice")) {
+
+                inBlock = indent;
+                keep = true;
+            } else if (inBlock >= 0 && !line.trim().isEmpty() && indent <= inBlock) {
+                inBlock = -1;
             }
 
-            if (!hit || line.trim().isEmpty()) {
+            if (inBlock >= 0 && !keep) {
+
+                // A stored picture: handle, hash, size. Only the first two
+                // are shown, the rest counted
+                if (line.trim().matches("^\\d+\\s*:\\s*[0-9a-f]+\\s*:.*")) {
+
+                    images += 1;
+                    keep = images <= 2;
+                } else {
+                    keep = !line.trim().isEmpty();
+                }
+            }
+
+            if (!keep) {
+                keep = low.contains("avrcp version") || low.contains("cover artwork enabled")
+                    || low.contains("bipobex") || low.contains(" bip ") || low.contains("obex");
+            }
+
+            if (!keep) {
                 continue;
             }
 
             out.append(line.length() > 200 ? line.substring(0, 200) : line).append('\n');
             kept += 1;
 
-            if (kept >= 40) {
+            if (kept >= 60) {
                 break;
             }
+        }
+
+        if (images > 2) {
+            out.append("(").append(images).append(" stored pictures in all)\n");
         }
 
         if (kept == 0) {
@@ -344,6 +370,27 @@ public final class HotspotHelper {
         }
 
         return out.toString().trim();
+    }
+
+    // How far a dump line is indented, a tab counted as four
+    private static int indentOf(String line) {
+
+        int n = 0;
+
+        for (int k = 0; k < line.length(); k++) {
+
+            char ch = line.charAt(k);
+
+            if (ch == ' ') {
+                n += 1;
+            } else if (ch == '\t') {
+                n += 4;
+            } else {
+                break;
+            }
+        }
+
+        return n;
     }
 
     // Android's warning before loud music on headphones and Bluetooth taken
