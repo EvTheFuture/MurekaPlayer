@@ -4,6 +4,18 @@
 
 In development.
 
+- **Loading cover stayed in Android's own player.** Android's player in
+  the notification shade and on the lock screen showed the loading ring
+  instead of the song's cover. It reads the song and its cover only
+  when the app's notification is posted, not when the media session
+  gets another one, and the notification was posted only when the
+  title, the state or having a cover changed. So with a cover sent
+  again as the music picked up, on play after a pause or as Bluetooth
+  connected, the notification was posted while the loading ring was
+  out and never for the real cover 2 s later. The notification is now
+  posted again for each song sent to the media session. This is the
+  phone's own display, the car gets its cover another way.
+  (2.0.1.440)
 - **Reconnect Bluetooth, for a car that shows no covers.** A log from
   the car with no cover showing has Android's cover art service with
   `clients = []`: the head unit had let go of the connection it fetches

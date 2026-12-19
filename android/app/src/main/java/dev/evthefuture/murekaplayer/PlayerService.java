@@ -215,6 +215,10 @@ public class PlayerService extends Service implements Hub.Listener {
     // waiting to follow the loading one
     private int artRound = 0;
 
+    // Counts the songs sent to the media session, part of what tells the
+    // notification is due again
+    private int metaSent = 0;
+
     // How long the loading cover stays before the real one follows, time
     // for the head unit to fetch it
     private static final long ART_SWAP_MS = 2000;
@@ -1190,6 +1194,14 @@ public class PlayerService extends Service implements Hub.Listener {
         }
 
         session.setMetadata(b.build());
+
+        // Android's own player, in the notification shade and on the lock
+        // screen, reads the song and its cover only when the notification
+        // is posted, not when the session gets another one. So it is posted
+        // again for each song sent, or a loading cover that was out when
+        // the notification was last posted stays there after the real one
+        metaSent++;
+        updateNotification();
     }
 
     // Send the song again even though nothing about it changed. A head unit
@@ -2023,7 +2035,7 @@ public class PlayerService extends Service implements Hub.Listener {
 
     private void updateNotification() {
 
-        String key = title + "|" + subtitle + "|" + playing + "|" + (art != null) + "|" + carText();
+        String key = title + "|" + subtitle + "|" + playing + "|" + (art != null) + "|" + carText() + "|" + metaSent;
 
         if (key.equals(shownKey) || foregroundTypes == 0) {
             return;
