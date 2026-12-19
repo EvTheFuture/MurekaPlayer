@@ -942,9 +942,11 @@
 
     // The time of a debug log line as the clock on the wall says it, the
     // month and day first: 12-05 03:14:07.25
-    function logStamp() {
+    // Now, or the time given in milliseconds, for a line that happened
+    // before it reached the log
+    function logStamp(at) {
 
-        const d = new Date();
+        const d = typeof at === "number" && isFinite(at) ? new Date(at) : new Date();
         const two = function (n) {
             return String(n).padStart(2, "0");
         };

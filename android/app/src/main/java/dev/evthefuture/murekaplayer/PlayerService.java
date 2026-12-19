@@ -169,6 +169,7 @@ public class PlayerService extends Service implements Hub.Listener {
     // Playing when a reconnect of the Bluetooth output was asked for, so it
     // plays on when the output is back whatever the setting above says
     private boolean resumeAfterReconnect = false;
+    private static final long RESUME_AFTER_RECONNECT_MS = 1500;
 
     // How the head unit's cover connection was when last looked at, null
     // for not yet since Bluetooth connected, and how long a head unit gets
@@ -1423,11 +1424,24 @@ public class PlayerService extends Service implements Hub.Listener {
 
         boolean taken = BtAudio.reconnect(s, address, connected -> MAIN.post(() -> {
 
-            if (!connected && s.resumeAfterReconnect) {
-
-                s.resumeAfterReconnect = false;
-                Hub.note("Bluetooth", "It did not connect again, the music stays paused");
+            if (!s.resumeAfterReconnect) {
+                return;
             }
+
+            s.resumeAfterReconnect = false;
+
+            if (!connected) {
+
+                Hub.note("Bluetooth", "It did not connect again, the music stays paused");
+                return;
+            }
+
+            // Connected, and Android's audio device callback has not played
+            // on: it did not tell of the device coming back, or told before
+            // the reconnect was asked for. Played on here instead, once the
+            // sound has had a moment to move over
+            Hub.note("Bluetooth", "Connected again without Android telling of the audio device, playing on in a moment");
+            MAIN.postDelayed(s::playForBluetooth, RESUME_AFTER_RECONNECT_MS);
         }));
 
         if (!taken) {
@@ -1440,8 +1454,11 @@ public class PlayerService extends Service implements Hub.Listener {
 
             if (wasPlaying) {
 
-                Hub.note("Bluetooth", "Pausing while it connects again");
+                Hub.note("Bluetooth", "Pausing while it connects again, plays on when it is back");
                 Hub.command("pause", null);
+            } else {
+                Hub.note("Bluetooth", "Not playing, so it stays paused after the reconnect"
+                    + (s.soundInBrowser ? ", the sound is in a browser" : ""));
             }
         });
 
@@ -1551,6 +1568,10 @@ public class PlayerService extends Service implements Hub.Listener {
                 }
 
                 noteCoverClients(COVER_OPEN_MS);
+
+                if (again) {
+                    Hub.note("Bluetooth", "Back after the reconnect, playing on in a moment");
+                }
 
                 boolean start = again || "always".equals(playOnConnect)
                     || ("resume".equals(playOnConnect) && wasPlayingAtDisconnect());
@@ -1974,6 +1995,8 @@ public class PlayerService extends Service implements Hub.Listener {
     private void playForBluetooth() {
 
         if (playing) {
+
+            Hub.note("Bluetooth", "Not started, the player says it is playing already");
             return;
         }
 

@@ -4,6 +4,20 @@
 
 In development.
 
+- **Plays on after Reconnect Bluetooth, and no Android log line lost.**
+  After Reconnect Bluetooth the car connected again but the music
+  stayed paused. Playing on hung on Android telling of the audio device
+  coming back; when the reconnect's own answer is that it connected and
+  that has not happened, the music now plays on from there 1.5 s later.
+  The log says each step: the button pressed and what was playing,
+  paused for the reconnect or not playing, back and playing on, or not
+  started because the player says it plays already.
+  Android's lines for the debug log were sent to the page and lost when
+  the page was not there to take them, while it started, reloaded or
+  updated. They are now kept, up to 600, until the page answers that it
+  has them, and carry the time they happened rather than the time they
+  arrived. Lines lost past that limit are counted in the log.
+  (2.0.1.443)
 - **No cover sent again as the app starts.** After an update with the
   car connected, the music playing on counted as a resume, so Resend
   art on resume sent the loading cover and the real one 2 s after the

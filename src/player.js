@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.442";
+    const VERSION = "2.0.1.443";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -16371,9 +16371,11 @@
 
     // The time of a debug log line as the clock on the wall says it, the
     // month and day first: 12-05 03:14:07.25
-    function logStamp() {
+    // Now, or the time given in milliseconds, for a line that happened
+    // before it reached the log
+    function logStamp(at) {
 
-        const d = new Date();
+        const d = typeof at === "number" && isFinite(at) ? new Date(at) : new Date();
         const two = function (n) {
             return String(n).padStart(2, "0");
         };
@@ -55532,13 +55534,15 @@
     // Add one line to the log, and show it at once while the overlay is up.
     // A kind switched off under Developer is not logged at all, so the log
     // and the copy of it hold only what is being looked at
-    function dbgLog(kind, text) {
+    // A line for the debug log. at: when it happened, for a line that
+    // reached the log later, from Android
+    function dbgLog(kind, text, at) {
 
         if (!loggingOn() || debugHiddenKinds().indexOf(kind) >= 0) {
             return;
         }
 
-        debugLog.push(logStamp() + " " + kind + " " + text);
+        debugLog.push(logStamp(at) + " " + kind + " " + text);
 
         // Cut back in one go now and then rather than a line at a time,
         // the log being long
@@ -56074,7 +56078,7 @@
         // view, before the command itself arrives
         // The app says what kind of line it is, Media, Bluetooth, Cover or
         // Command, so it can be switched off with its group
-        window.__murekaDebugNote = function (text, kind) {
+        window.__murekaDebugNote = function (text, kind, at) {
 
             // The result of a hotspot command comes this way too, for the
             // note after a switch by the power saving
@@ -56082,7 +56086,7 @@
                 hotspotResult(text);
             }
 
-            dbgLog(typeof kind === "string" && kind ? kind : "App", String(text).slice(0, 200));
+            dbgLog(typeof kind === "string" && kind ? kind : "App", String(text).slice(0, 200), at);
         };
     }
 
@@ -63586,6 +63590,8 @@
             devPage.appendChild(makeButton("Reconnect Bluetooth", "#333", "#fff", function (ev) {
                 const why = String(window.MurekaHost.reconnectBluetooth() || "");
 
+                dbgLog("Bluetooth", "Reconnect Bluetooth pressed: " + (why || "started")
+                    + (currentSong ? ", " + (audio && !audio.paused ? "playing " : "paused at ") + "\"" + (currentSong.title || "Untitled") + "\"" : ", nothing loaded"));
                 setStatus(why || "Connecting Bluetooth again");
                 buttonDone(ev.currentTarget, why || "Reconnecting", !why);
             }));
@@ -98931,9 +98937,11 @@
 
     // The time of a debug log line as the clock on the wall says it, the
     // month and day first: 12-05 03:14:07.25
-    function logStamp() {
+    // Now, or the time given in milliseconds, for a line that happened
+    // before it reached the log
+    function logStamp(at) {
 
-        const d = new Date();
+        const d = typeof at === "number" && isFinite(at) ? new Date(at) : new Date();
         const two = function (n) {
             return String(n).padStart(2, "0");
         };

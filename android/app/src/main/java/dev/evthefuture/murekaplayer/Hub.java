@@ -27,6 +27,7 @@ import android.util.Log;
 import android.webkit.WebView;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayDeque;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -80,6 +81,18 @@ final class Hub {
     // one instead of asking again and again. Guarded by LOCK
     private static final Object LOCK = new Object();
     private static long seq = 0;
+
+    // Log lines not yet taken by the page, each with the time it happened:
+    // while it starts, reloads or updates nothing listens, and a line sent
+    // then was lost. Kept until the page answers that it has them, the
+    // oldest dropped past the limit. Guarded by NOTE_LOCK, sent from the
+    // main thread one batch at a time
+    private static final Object NOTE_LOCK = new Object();
+    private static final ArrayDeque<String> NOTES = new ArrayDeque<>();
+    private static final int NOTES_KEEP = 600;
+    private static final long NOTES_RETRY_MS = 2000;
+    private static boolean notesGoing = false;
+    private static int notesDropped = 0;
 
     // The WebView the player runs in, while the activity is alive
     private static WeakReference<WebView> webRef = new WeakReference<>(null);
@@ -420,15 +433,86 @@ final class Hub {
             Log.i("MurekaPlayer", kind + ": " + text);
         }
 
-        final String js = "window.__murekaDebugNote && window.__murekaDebugNote("
-            + JSONObject.quote(text) + ", " + JSONObject.quote(kind) + ")";
+        String call = "window.__murekaDebugNote(" + JSONObject.quote(text) + ", "
+            + JSONObject.quote(kind) + ", " + System.currentTimeMillis() + ");";
 
-        MAIN.post(() -> {
+        synchronized (NOTE_LOCK) {
 
-            WebView web = webRef.get();
+            NOTES.addLast(call);
 
-            if (web != null) {
-                web.evaluateJavascript(js, null);
+            while (NOTES.size() > NOTES_KEEP) {
+
+                NOTES.removeFirst();
+                notesDropped++;
+            }
+        }
+
+        MAIN.post(Hub::sendNotes);
+    }
+
+    // The lines waiting, to the page in one go. Taken off the list only
+    // once the page answers that its log took them, else tried again in a
+    // moment. On the main thread
+    private static void sendNotes() {
+
+        final WebView web = webRef.get();
+        final String[] batch;
+        final int dropped;
+
+        synchronized (NOTE_LOCK) {
+
+            if (notesGoing || NOTES.isEmpty()) {
+                return;
+            }
+
+            if (web == null) {
+
+                MAIN.postDelayed(Hub::sendNotes, NOTES_RETRY_MS);
+                return;
+            }
+
+            notesGoing = true;
+            batch = NOTES.toArray(new String[0]);
+            dropped = notesDropped;
+        }
+
+        StringBuilder js = new StringBuilder("(function () { if (!window.__murekaDebugNote) { return false; } ");
+
+        if (dropped > 0) {
+            js.append("window.__murekaDebugNote(").append(JSONObject.quote(dropped
+                + " of Android's log lines were lost, more came while the page was not there to take them"))
+                .append(", \"App\");");
+        }
+
+        for (String call : batch) {
+            js.append(call);
+        }
+
+        js.append(" return true; })()");
+
+        web.evaluateJavascript(js.toString(), result -> {
+
+            boolean taken = "true".equals(result);
+
+            synchronized (NOTE_LOCK) {
+
+                notesGoing = false;
+
+                if (taken) {
+
+                    // Only the lines sent, new ones may have come meanwhile
+                    for (int i = 0; i < batch.length && !NOTES.isEmpty(); i++) {
+                        NOTES.removeFirst();
+                    }
+
+                    notesDropped -= dropped;
+                }
+            }
+
+            if (taken) {
+                sendNotes();
+            } else {
+                MAIN.postDelayed(Hub::sendNotes, NOTES_RETRY_MS);
             }
         });
     }
