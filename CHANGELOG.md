@@ -4,6 +4,15 @@
 
 In development.
 
+- **No cover sent again as the app starts.** After an update with the
+  car connected, the music playing on counted as a resume, so Resend
+  art on resume sent the loading cover and the real one 2 s after the
+  car got the song from the new media session, the same quick row of
+  covers as after a connection. The 15 s without a cover sent again now
+  also run from the app's start. The head unit's cover connection is
+  read up to three times more, 10 s apart, when the hotspot helper is
+  not running yet, as it is not for some seconds after an update.
+  (2.0.1.442)
 - **No cover sent again as Bluetooth connects, unless asked for.** In
   the car the right cover showed as the phone connected, then the
   loading cover, then grey for the rest of the drive: the cover the app

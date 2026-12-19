@@ -149,8 +149,10 @@ public class PlayerService extends Service implements Hub.Listener {
     private boolean artOnConnect = false;
 
     // When a Bluetooth output last connected, and for how long after it a
-    // resume sends no cover again: the head unit is fetching it just then
-    private long btConnectedAt = 0;
+    // resume sends no cover again: the head unit is fetching it just then.
+    // The app starting counts as one, after an update a head unit that
+    // stayed connected gets the song from a new media session
+    private long btConnectedAt = System.currentTimeMillis();
     private static final long CONNECT_QUIET_MS = 15000;
 
     // Pause when the Bluetooth output the music plays on goes away, and
@@ -1086,7 +1088,7 @@ public class PlayerService extends Service implements Hub.Listener {
         if (playing && !wasPlaying && artOnResume) {
 
             if (System.currentTimeMillis() - btConnectedAt < CONNECT_QUIET_MS) {
-                Hub.note("Cover", "not sent again for this resume, Bluetooth connected a moment ago");
+                Hub.note("Cover", "not sent again for this resume, Bluetooth connected or the app started a moment ago");
             } else {
                 resendMetadata();
             }
@@ -1340,6 +1342,19 @@ public class PlayerService extends Service implements Hub.Listener {
             }
 
             String said = Hotspot.coverArtState(c);
+
+            // After an update the helper starts some seconds after the app
+            for (int i = 0; said == null && i < 3; i++) {
+
+                try {
+                    Thread.sleep(10000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+
+                said = Hotspot.coverArtState(c);
+            }
+
             String now = "cannot be read, the hotspot helper is not running";
 
             if (said != null) {

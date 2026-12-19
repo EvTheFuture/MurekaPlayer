@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.441";
+    const VERSION = "2.0.1.442";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -61698,7 +61698,7 @@
                     publishHostSoon();
                 });
 
-            nowPage.appendChild(withHint(artConnectRow, "Sends the cover again a moment after a Bluetooth device connects, for one that shows none by itself. A car fetches the cover as it connects, and some grey it out and stop fetching covers when more follow right away, so keep it off unless it helps. Resend art on resume sends none in the first 15 seconds after connecting either."));
+            nowPage.appendChild(withHint(artConnectRow, "Sends the cover again a moment after a Bluetooth device connects, for one that shows none by itself. A car fetches the cover as it connects, and some grey it out and stop fetching covers when more follow right away, so keep it off unless it helps. Resend art on resume sends none in the first 15 seconds after connecting or after the app starts either."));
 
             const resendRow = makeDropRow("How the cover is sent again", [
                 { label: "Cover only", value: "art" },
