@@ -4,6 +4,16 @@
 
 In development.
 
+- **No cover sent again as Bluetooth connects, unless asked for.** In
+  the car the right cover showed as the phone connected, then the
+  loading cover, then grey for the rest of the drive: the cover the app
+  sent again 1.5 s after every connection, and once more as the music
+  started, is what the car answered by greying it out. A car fetches
+  the cover by itself as it connects. That send is now a switch, Resend
+  art when Bluetooth connects under Now playing, Artwork, off unless
+  switched on, and Resend art on resume sends none in the first 15 s
+  after a connection. The log says when a send was left out.
+  (2.0.1.441)
 - **Loading cover stayed in Android's own player.** Android's player in
   the notification shade and on the lock screen showed the loading ring
   instead of the song's cover. It reads the song and its cover only

@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.440";
+    const VERSION = "2.0.1.441";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -4785,6 +4785,7 @@
             directAudio: true,
             remoteArtwork: false,
             artOnResume: false,
+            artOnConnect: false,
             heldPlayAsk: true,
             trimFade: true,
             trimZoom: 3,
@@ -5060,6 +5061,7 @@
                     directAudio: parsed.directAudio !== false,
                     remoteArtwork: parsed.remoteArtwork === true,
                     artOnResume: parsed.artOnResume === true,
+                    artOnConnect: parsed.artOnConnect === true,
                     heldPlayAsk: parsed.heldPlayAsk !== false,
                     trimFade: parsed.trimFade !== false,
                     trimZoom: numberIn(parsed.trimZoom, 0, 10, 3),
@@ -44695,6 +44697,7 @@
                 + "|" + songEdits + "|" + playCountStamp + "|" + commentStamp,
             seekActions: settings.webSeekActions !== false,
             artOnResume: settings.artOnResume === true,
+            artOnConnect: settings.artOnConnect === true,
             pauseOnDisconnect: settings.pauseOnDisconnect === true,
             noLoudWarning: settings.noLoudWarning === true,
             playOnConnect: settings.playOnConnect || "never",
@@ -61687,6 +61690,16 @@
         // connects. Only the app sends to a car itself
         if (isApkHost()) {
 
+            const artConnectRow = makeBoolRow("Resend art when Bluetooth connects",
+                function () { return settings.artOnConnect === true; },
+                function (v) {
+
+                    settings.artOnConnect = v;
+                    publishHostSoon();
+                });
+
+            nowPage.appendChild(withHint(artConnectRow, "Sends the cover again a moment after a Bluetooth device connects, for one that shows none by itself. A car fetches the cover as it connects, and some grey it out and stop fetching covers when more follow right away, so keep it off unless it helps. Resend art on resume sends none in the first 15 seconds after connecting either."));
+
             const resendRow = makeDropRow("How the cover is sent again", [
                 { label: "Cover only", value: "art" },
                 { label: "New song", value: "id" },
@@ -61697,7 +61710,7 @@
                 publishHostSoon();
             });
 
-            nowPage.appendChild(withHint(resendRow, "The cover goes out twice: first a loading picture, then the song's own two seconds later. Android only tells the car about a new cover when the song's text changes, so New title, the one to use, adds an invisible space to the title with the loading picture. New song changes only the song's id, Cover only just the picture. Used on resume, when Bluetooth connects and by the cover test under Developer."));
+            nowPage.appendChild(withHint(resendRow, "The cover goes out twice: first a loading picture, then the song's own two seconds later. Android only tells the car about a new cover when the song's text changes, so New title, the one to use, adds an invisible space to the title with the loading picture. New song changes only the song's id, Cover only just the picture. Used by the two switches above and by the cover test under Developer."));
         }
 
         // Play counts: Mureka's lists carry none, each song is asked for

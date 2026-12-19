@@ -142,6 +142,17 @@ public class PlayerService extends Service implements Hub.Listener {
     private boolean wasPlaying = false;
     private boolean artOnResume = false;
 
+    // The cover sent again a moment after a Bluetooth output connects. A
+    // head unit fetches the cover by itself as it connects, and one was
+    // seen to grey the cover out and let go of its cover connection when
+    // the loading cover and the real one followed right after
+    private boolean artOnConnect = false;
+
+    // When a Bluetooth output last connected, and for how long after it a
+    // resume sends no cover again: the head unit is fetching it just then
+    private long btConnectedAt = 0;
+    private static final long CONNECT_QUIET_MS = 15000;
+
     // Pause when the Bluetooth output the music plays on goes away, and
     // whether the music plays in a browser rather than on the phone
     private boolean pauseOnDisconnect = false;
@@ -1014,6 +1025,7 @@ public class PlayerService extends Service implements Hub.Listener {
         }
 
         artOnResume = s.optBoolean("artOnResume", false);
+        artOnConnect = s.optBoolean("artOnConnect", false);
         coverResend = s.optString("coverResend", "title");
         songId = s.optString("id", "");
         pauseOnDisconnect = s.optBoolean("pauseOnDisconnect", false);
@@ -1072,7 +1084,12 @@ public class PlayerService extends Service implements Hub.Listener {
         // cover, and the metadata is the same as before, so nothing would be
         // sent without this
         if (playing && !wasPlaying && artOnResume) {
-            resendMetadata();
+
+            if (System.currentTimeMillis() - btConnectedAt < CONNECT_QUIET_MS) {
+                Hub.note("Cover", "not sent again for this resume, Bluetooth connected a moment ago");
+            } else {
+                resendMetadata();
+            }
         }
 
         // The state after the song, so a car hears of a new song first and
@@ -1499,8 +1516,12 @@ public class PlayerService extends Service implements Hub.Listener {
                 Hub.note("Bluetooth", "Bluetooth audio connected");
                 quietLoudWarning("Bluetooth connected", false);
 
-                if (!title.isEmpty()) {
+                btConnectedAt = System.currentTimeMillis();
+
+                if (artOnConnect && !title.isEmpty()) {
                     main.postDelayed(PlayerService.this::resendMetadata, 1500);
+                } else {
+                    Hub.note("Cover", "not sent again for this connection, the head unit fetches it itself");
                 }
 
                 // A moment for Android to move the sound over before it starts
