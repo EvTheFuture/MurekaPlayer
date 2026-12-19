@@ -4,6 +4,20 @@
 
 In development.
 
+- **Reconnect Bluetooth, for a car that shows no covers.** A log from
+  the car with no cover showing has Android's cover art service with
+  `clients = []`: the head unit had let go of the connection it fetches
+  covers over, so no cover sent again could arrive, while the music and
+  the titles went on. Only the head unit can open that connection, and
+  it does when the phone connects. The Developer page has Reconnect
+  Bluetooth under the cover test: the Bluetooth device the music goes
+  to is disconnected, connected again after 3 s and made where the
+  music goes, through the hotspot helper. The music is paused first and
+  plays on when the device is back, whatever Play when connected says.
+  The debug log also tells the head unit's cover connection in one line,
+  open for whom or not open, when that changed: looked at 12 s after
+  Bluetooth connects and after each cover sent again, so a log shows
+  when in a drive it went away. (2.0.1.439)
 - **Whole cover art section in the log.** The lines from Android's
   Bluetooth after the cover buttons now hold its cover art service's
   part whole: the stored pictures counted (32 of 32 seen) with the first

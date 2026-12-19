@@ -72,6 +72,10 @@ final class BtAudio {
     private static final Set<String> ACTIONS = new HashSet<>(Arrays.asList(
         "connect", "disconnect", "active", "on"));
 
+    // Between the disconnect and the connect of a reconnect, for the other
+    // end to see that the phone went away
+    private static final long RECONNECT_GAP_MS = 3000;
+
     // The address that stands for Bluetooth itself, switched on
     private static final String ADAPTER = "adapter";
 
@@ -433,6 +437,73 @@ final class BtAudio {
             LAST.put(key, answer);
             BUSY.remove(key);
             Hub.note("Bluetooth", who + ": " + answer);
+        });
+
+        return true;
+    }
+
+    // Told how a reconnect went, on the thread the commands ran on
+    interface Done {
+
+        void done(boolean connected);
+    }
+
+    // A device disconnected and connected again, for a car that has let go
+    // of the connection it fetches covers over: the phone cannot open that
+    // one, the car does when the phone connects. Runs in the background,
+    // behind a command already going. False for an address that is not one
+    // and for a device with a command going
+    static boolean reconnect(Context c, String address, final Done done) {
+
+        final String a = address == null ? "" : address.toUpperCase(Locale.ROOT);
+
+        if (!ADDRESS.matcher(a).matches() || BUSY.putIfAbsent(a, "reconnect") != null) {
+            return false;
+        }
+
+        final Context app = c.getApplicationContext();
+        final String who = nameOf(app, a);
+
+        LAST.remove(a);
+        Hub.note("Bluetooth", who + ": disconnecting to connect again");
+
+        RUN.execute(() -> {
+
+            String answer;
+            boolean connected = false;
+
+            try {
+
+                answer = Hotspot.bluetooth(app, "disconnect", a);
+                Hub.note("Bluetooth", who + ": " + answer);
+
+                // Also after a disconnect that was not seen to end, a
+                // connect leaves a device that still is connected as it is
+                Thread.sleep(RECONNECT_GAP_MS);
+
+                answer = Hotspot.bluetooth(app, "connect", a);
+                connected = answer.startsWith("connected");
+                Hub.note("Bluetooth", who + ": " + answer);
+
+                if (connected && !answer.contains("the music goes there")) {
+
+                    String active = Hotspot.bluetooth(app, "active", a);
+
+                    Hub.note("Bluetooth", who + ": " + active);
+                }
+            } catch (RuntimeException e) {
+
+                answer = "failed " + e;
+                Hub.note("Bluetooth", who + ": " + answer);
+            } catch (InterruptedException e) {
+
+                answer = "stopped before it connected again";
+                Hub.note("Bluetooth", who + ": " + answer);
+            }
+
+            LAST.put(a, answer);
+            BUSY.remove(a);
+            done.done(connected);
         });
 
         return true;

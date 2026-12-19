@@ -1634,6 +1634,18 @@ final class PlayerWeb {
             PlayerService.testArt(which == null ? "" : which);
         }
 
+        // The debug button that disconnects the Bluetooth output and
+        // connects it again. Empty when it started, else why it did not
+        @JavascriptInterface
+        public String reconnectBluetooth() {
+
+            if (!onMureka) {
+                return "Not on Mureka";
+            }
+
+            return PlayerService.reconnectBluetooth();
+        }
+
         // Wireless debugging's address and port for the About page, off or
         // empty while still looked for
         @JavascriptInterface

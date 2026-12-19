@@ -152,6 +152,18 @@ public class PlayerService extends Service implements Hub.Listener {
     // outputs already there as soon as the watcher is set up, which is not
     // a connection, so that first report is skipped
     private String playOnConnect = "never";
+
+    // Playing when a reconnect of the Bluetooth output was asked for, so it
+    // plays on when the output is back whatever the setting above says
+    private boolean resumeAfterReconnect = false;
+
+    // How the head unit's cover connection was when last looked at, null
+    // for not yet since Bluetooth connected, and how long a head unit gets
+    // to open it or to fetch a cover before it is looked at
+    private static final Object COVER_LOCK = new Object();
+    private static final long COVER_FETCH_MS = 2500;
+    private static final long COVER_OPEN_MS = 12000;
+    private String coverClients = null;
     private boolean firstDeviceReport = true;
 
     // Android's warning before loud music, kept away while the setting is
@@ -1210,6 +1222,7 @@ public class PlayerService extends Service implements Hub.Listener {
             pushMetadata(art, false);
             metaKey = metaKeyNow();
             Hub.note("Cover", art != null ? "real cover sent" : "the real cover has not loaded yet");
+            noteCoverClients(COVER_FETCH_MS);
         }, ART_SWAP_MS);
     }
 
@@ -1279,6 +1292,116 @@ public class PlayerService extends Service implements Hub.Listener {
                 Hub.note("Cover", "Android: " + line.trim());
             }
         }, "cover-art-state").start();
+    }
+
+    // Whether the head unit has its cover connection open, one line in the
+    // log when that changed since the last look, so the log shows when in a
+    // drive it went away. Looked at after each cover sent again and a while
+    // after Bluetooth connects
+    private void noteCoverClients(final long waitMs) {
+
+        final android.content.Context c = getApplicationContext();
+
+        new Thread(() -> {
+
+            try {
+                Thread.sleep(waitMs);
+            } catch (InterruptedException e) {
+                return;
+            }
+
+            String said = Hotspot.coverArtState(c);
+            String now = "cannot be read, the hotspot helper is not running";
+
+            if (said != null) {
+
+                now = "not told by this Android";
+
+                for (String line : said.split("\n")) {
+
+                    int at = line.indexOf("clients =");
+
+                    if (at >= 0) {
+
+                        String who = line.substring(at + 9).trim();
+
+                        now = who.isEmpty() || "[]".equals(who)
+                            ? "not open, the head unit cannot fetch a cover"
+                            : "open for " + who;
+                        break;
+                    }
+                }
+            }
+
+            synchronized (COVER_LOCK) {
+
+                if (now.equals(coverClients)) {
+                    return;
+                }
+
+                coverClients = now;
+            }
+
+            Hub.note("Cover", "the head unit's cover connection: " + now);
+        }, "cover-clients").start();
+    }
+
+    // The Bluetooth output the music goes to is disconnected and connected
+    // again, for a car that shows no covers any more. The music is paused
+    // first and plays on when the device is back. Empty when it started,
+    // else why it did not
+    static String reconnectBluetooth() {
+
+        final PlayerService s = instance;
+
+        if (s == null) {
+            return "The player is not running";
+        }
+
+        String found = "";
+        AudioManager am = s.getSystemService(AudioManager.class);
+
+        for (AudioDeviceInfo info : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+
+            String address = info.getAddress();
+
+            if (isBluetoothOutput(info) && address != null && !address.isEmpty()) {
+                found = address;
+            }
+        }
+
+        if (found.isEmpty()) {
+            return "No Bluetooth output";
+        }
+
+        final String address = found;
+        final boolean wasPlaying = s.playing && !s.soundInBrowser;
+
+        boolean taken = BtAudio.reconnect(s, address, connected -> MAIN.post(() -> {
+
+            if (!connected && s.resumeAfterReconnect) {
+
+                s.resumeAfterReconnect = false;
+                Hub.note("Bluetooth", "It did not connect again, the music stays paused");
+            }
+        }));
+
+        if (!taken) {
+            return "Busy with it already";
+        }
+
+        MAIN.post(() -> {
+
+            s.resumeAfterReconnect = wasPlaying;
+
+            if (wasPlaying) {
+
+                Hub.note("Bluetooth", "Pausing while it connects again");
+                Hub.command("pause", null);
+            }
+        });
+
+        return "";
     }
 
     // How the loading cover went out, for the debug overlay
@@ -1369,7 +1492,19 @@ public class PlayerService extends Service implements Hub.Listener {
                 }
 
                 // A moment for Android to move the sound over before it starts
-                boolean start = "always".equals(playOnConnect)
+                boolean again = resumeAfterReconnect;
+
+                resumeAfterReconnect = false;
+
+                // Told anew for each connection, with time for the head
+                // unit to open its cover connection
+                synchronized (COVER_LOCK) {
+                    coverClients = null;
+                }
+
+                noteCoverClients(COVER_OPEN_MS);
+
+                boolean start = again || "always".equals(playOnConnect)
                     || ("resume".equals(playOnConnect) && wasPlayingAtDisconnect());
 
                 if (start) {

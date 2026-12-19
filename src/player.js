@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.438";
+    const VERSION = "2.0.1.439";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -63563,6 +63563,20 @@
             ? "Sends the playing song with a loading ring as its cover, or with its own cover again, to see what the car or the lock screen shows. Either stays until the song changes. They send the way chosen under Now playing, How the cover is sent again."
             : "Sends the playing song with a loading ring as its cover, or with its own cover again, to see what the lock screen shows. Either stays until the song changes."));
         devPage.appendChild(coverTestRow);
+
+        // In the app, the Bluetooth output disconnected and connected again:
+        // a car fetches covers over a connection of its own, which only the
+        // car can open, and most do when the phone connects
+        if (isApkHost() && typeof window.MurekaHost.reconnectBluetooth === "function") {
+
+            devPage.appendChild(makeHint("When the car shows no covers any more, its cover connection is gone, the debug log says so after a cover is sent. The phone cannot open it again, the car does when the phone connects: this disconnects the Bluetooth device the music goes to and connects it again. The music pauses for a few seconds and plays on. Needs the hotspot helper."));
+            devPage.appendChild(makeButton("Reconnect Bluetooth", "#333", "#fff", function (ev) {
+                const why = String(window.MurekaHost.reconnectBluetooth() || "");
+
+                setStatus(why || "Connecting Bluetooth again");
+                buttonDone(ev.currentTarget, why || "Reconnecting", !why);
+            }));
+        }
 
         // About: the version, where the player runs, and in the app where
         // other devices open the web view
