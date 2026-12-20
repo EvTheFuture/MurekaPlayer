@@ -311,6 +311,9 @@ public class MainActivity extends Activity implements PlayerWeb.Host, AppScreen.
         super.onResume();
         applyFullscreen();
         Hub.appShown();
+
+        // Back from allowing installs, or from Android's installer
+        AppUpdater.resume(this);
     }
 
     @Override

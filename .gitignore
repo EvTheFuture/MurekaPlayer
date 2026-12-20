@@ -5,3 +5,8 @@ run-mobile-firefox.sh
 *.apk
 *.apk.sha256
 server/murekasync/murekasync
+
+# The update manifests make manifest writes next to the release APK
+/latest.json
+/rc.json
+/devel.json

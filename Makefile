@@ -64,7 +64,7 @@ KEYTOOL := $(if $(JAVA_HOME),$(JAVA_HOME)/bin/keytool,keytool)
 # The newest apksigner in the SDK, to show who signed the release
 APKSIGNER := $(lastword $(shell ls -d $(ANDROID_HOME)/build-tools/*/apksigner 2>/dev/null | sort -V))
 
-.PHONY: help all addons android apk debug release install install-debug signing check version embed hooks bookmarklet fdroid prune server clean distclean
+.PHONY: help all addons android apk debug release install install-debug signing check version embed hooks bookmarklet fdroid manifest prune server clean distclean
 
 help:
 	@echo "Mureka Player $(VERSION)"
@@ -82,6 +82,7 @@ help:
 	@echo "  make hooks          let git check the embedded web view before each commit"
 	@echo "  make bookmarklet    pin the release bookmarklet to a tag, TAG=v$(VERSION) unless given"
 	@echo "  make fdroid         the F-Droid recipe for a tag in fdroid/, TAG=v$(VERSION) unless given"
+	@echo "  make manifest       the app's update manifest for $(DIST_APK), CHANNEL=stable|rc|devel NOTES=\"...\""
 	@echo "  make prune          remove release APKs older than $(VERSION), make all does it last"
 	@echo "  make server         the listening together relay, $(SERVER_BIN), for $(SERVER_OS)/$(SERVER_ARCH)"
 	@echo "  make clean          remove build output, keep the caches"
@@ -157,6 +158,16 @@ bookmarklet:
 # APK, when it is here, is checked for the release key. Tag the release first
 fdroid:
 	APKSIGNER="$(APKSIGNER)" JAVA_HOME="$(JAVA_HOME)" sh ./fdroid-metadata.sh $(patsubst v%,%,$(TAG))
+
+# The update manifest the app reads for a channel, from the release APK:
+# latest.json to attach to the GitHub release for stable, rc.json or
+# devel.json for valitron.se. Build the release first
+CHANNEL ?= devel
+NOTES ?=
+
+manifest:
+	@test -f $(DIST_APK) || { echo "No $(DIST_APK), run make release first"; exit 1; }
+	sh ./channel-manifest.sh $(CHANNEL) $(DIST_APK) "$(NOTES)"
 
 # The player has to parse, and the manifest has to agree with it. Both are
 # cheap, so they run before anything is packaged

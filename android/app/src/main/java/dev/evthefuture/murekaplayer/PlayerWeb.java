@@ -1638,6 +1638,63 @@ final class PlayerWeb {
             PlayerService.testArt(which == null ? "" : which);
         }
 
+        // Updates for the About page: where they stand as JSON, phase
+        // (idle, checking, uptodate, available, downloading, verifying,
+        // ready, installing, error), message, channel, auto, installed, the
+        // release found with its versionName, notes and size, and the
+        // download's bytes, total and percent. Also pushed to the page as
+        // the command updateState when it changes
+        @JavascriptInterface
+        public String updateState() {
+            return onMureka && appContext != null ? AppUpdater.state(appContext) : "{}";
+        }
+
+        // stable, rc or devel
+        @JavascriptInterface
+        public String updateChannel() {
+            return appContext != null ? AppUpdater.channel(appContext) : AppUpdater.STABLE;
+        }
+
+        @JavascriptInterface
+        public void updateSetChannel(String channel) {
+
+            if (onMureka && appContext != null) {
+                AppUpdater.setChannel(appContext, channel);
+            }
+        }
+
+        // Check for updates automatically, at most every six hours
+        @JavascriptInterface
+        public boolean updateAuto() {
+            return appContext == null || AppUpdater.autoCheck(appContext);
+        }
+
+        @JavascriptInterface
+        public void updateSetAuto(boolean on) {
+
+            if (onMureka && appContext != null) {
+                AppUpdater.setAuto(appContext, on);
+            }
+        }
+
+        // Check now
+        @JavascriptInterface
+        public void updateCheck() {
+
+            if (onMureka && appContext != null) {
+                AppUpdater.check(appContext, true);
+            }
+        }
+
+        // Download & install
+        @JavascriptInterface
+        public void updateInstall() {
+
+            if (onMureka && appContext != null) {
+                AppUpdater.installOrDownload(appContext);
+            }
+        }
+
         // The head unit's cover connection for the settings, JSON: now,
         // checked, history newest first
         @JavascriptInterface

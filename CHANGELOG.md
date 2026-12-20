@@ -4,6 +4,38 @@
 
 In development.
 
+- **Updates of the Android app from three channels.** Under About,
+  Updates: Channel, Stable (GitHub), Release Candidate (valitron.se) or
+  Devel (valitron.se), Check for updates automatically, Check now, the
+  status, what is new, and Download & install with its progress.
+  - Stable reads latest.json on the latest GitHub release, else GitHub's
+    API for the latest release: its mureka-player-*.apk, the version from
+    the tag, the SHA-256 from the asset's digest or its .sha256 file. Rc
+    and devel read rc.json and devel.json on www.valitron.se. Always over
+    https, never from a cache.
+  - Before anything is downloaded: the manifest names the channel asked
+    for, its versionCode is the one its versionName makes, the APK is
+    https on www.valitron.se, github.com, objects.githubusercontent.com or
+    release-assets.githubusercontent.com and named mureka-player-*.apk,
+    and it is newer than the version installed. A channel behind the
+    version installed says that Android does not allow downgrades: wait
+    for a newer release there, or uninstall first.
+  - Downloaded to the cache as update.apk.part with its progress, its
+    size and SHA-256 checked against the manifest, deleted on a
+    mismatch, renamed to update.apk. Then checked to be this app, the
+    version the manifest says and signed with the same key. Android's
+    installer gets it through a FileProvider and asks. Without leave to
+    install apps, Android's page for it opens and the install goes on
+    once the app is back in front. Old downloads go as the app starts
+    and before each download.
+  - Checked automatically as the app starts, at most every six hours,
+    on unless switched off. A new version found that way turns the gear
+    cyan, which opens the settings on About; nothing pops up, so nothing
+    playing is interrupted.
+  - make manifest CHANNEL=stable|rc|devel NOTES="..." writes the manifest
+    for the release APK, latest.json to attach to the GitHub release,
+    rc.json or devel.json for valitron.se, and says where the APK goes.
+  (2.0.1.450)
 - **No shutdown countdown for a short Bluetooth drop or a reconnect.**
   When the last chosen Bluetooth device goes, the power saving now first
   waits 15 s quietly before its countdown and notice: a device back

@@ -298,6 +298,10 @@ public class PlayerService extends Service implements Hub.Listener {
         CarVpn.init(this);
         main.postDelayed(this::watchCover, 20000);
 
+        // Old downloads cleared, an update just made said in the log, and
+        // new versions looked for at most every six hours
+        AppUpdater.start(this);
+
         NotificationManager nm = getSystemService(NotificationManager.class);
         NotificationChannel channel = new NotificationChannel(CHANNEL, "Playback", NotificationManager.IMPORTANCE_LOW);
 

@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.449";
+    const VERSION = "2.0.1.450";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -2941,6 +2941,13 @@
     let controlRowEl = null;
     let controlButtons = {};
 
+    // Updates of the app: the last state the app told, the gear for its
+    // badge, whether the badge is on, and the About page's painting
+    let updateState = null;
+    let settingsGearEl = null;
+    let updateBadgeOn = false;
+    let updatePaint = null;
+
     // The published or all toggle when placed in the transport row
     let publishedCtrlBtn = null;
 
@@ -3549,6 +3556,47 @@
     // other pages to the main one
     function settingsParent(name) {
         return name === "soundedit" ? "sound" : "main";
+    }
+
+    // A new version found by an automatic check: a small dot on the gear,
+    // which then opens the settings on the About page. Nothing pops up, so
+    // nothing playing is interrupted
+    function setUpdateBadge(on) {
+
+        updateBadgeOn = on;
+
+        if (!settingsGearEl) {
+            return;
+        }
+
+        settingsGearEl.style.color = on ? ACCENT : "#aaa";
+        settingsGearEl.style.textShadow = on ? "0 0 6px " + ACCENT : "";
+        settingsGearEl.title = on ? "Settings, a new version of the app is out" : "Settings";
+    }
+
+    // Where updates stand, as the app pushes it
+    function updateStateArrived(st) {
+
+        if (!st || typeof st !== "object") {
+            return;
+        }
+
+        updateState = st;
+
+        if (st.phase === "available" && st.byItself === true && st.release) {
+
+            if (!updateBadgeOn) {
+                dbgLog("Update", "the badge on: " + st.release.versionName + " is out");
+            }
+
+            setUpdateBadge(true);
+        } else if (!st.release) {
+            setUpdateBadge(false);
+        }
+
+        if (updatePaint) {
+            updatePaint();
+        }
     }
 
     function showSettingsPage(name) {
@@ -52145,6 +52193,8 @@
             setNight(typeof arg === "boolean" ? arg : undefined);
         } else if (cmd === "reconnect") {
             reconnectBluetoothNow("the web view");
+        } else if (cmd === "updateState") {
+            updateStateArrived(arg);
         } else if (cmd === "setSort") {
 
             if (setSortChoices().some(function (x) {
@@ -53274,9 +53324,19 @@
         });
 
         settingsBtn.addEventListener("click", function (ev) {
+
             ev.stopPropagation();
             openSettings();
+
+            // A new version found: straight to where it is installed
+            if (updateBadgeOn) {
+
+                showSettingsPage("about");
+                setUpdateBadge(false);
+            }
         });
+        settingsGearEl = settingsBtn;
+        setUpdateBadge(updateBadgeOn);
 
         // The web view over the page, in landscape, a tap away
         webViewHeadBtn = document.createElement("span");
@@ -63924,6 +63984,130 @@
         aboutPage.appendChild(aboutLine("Version " + VERSION));
         aboutPage.appendChild(aboutLine("Running as " + runsAs));
         aboutPage.appendChild(makeHint("Free software under the GNU GPL, version 3 or later. github.com/EvTheFuture/MurekaPlayer"));
+
+        // New versions of the app, only in the app itself
+        if (isApkHost() && typeof window.MurekaHost.updateState === "function") {
+
+            const host = window.MurekaHost;
+            const statusEl = document.createElement("div");
+            const notesEl = document.createElement("div");
+            const barBox = document.createElement("div");
+            const bar = document.createElement("div");
+            const buttons = document.createElement("div");
+            const checkBtn = makeButton("Check now", "#333", "#fff", function () {
+
+                host.updateCheck();
+                setTimeout(paintUpdates, 300);
+            });
+            const installBtn = makeButton("Download & install", ACCENT, "#000", function () {
+
+                host.updateInstall();
+                setTimeout(paintUpdates, 300);
+            });
+
+            statusEl.style.cssText = "font-size:13px;line-height:1.45;margin:4px 0;white-space:pre-wrap";
+            notesEl.style.cssText = "font-size:12px;color:#aaa;line-height:1.4;margin:2px 0 6px;white-space:pre-wrap";
+            barBox.style.cssText = "height:6px;border-radius:3px;background:#333;overflow:hidden;margin:4px 0 8px";
+            bar.style.cssText = "height:100%;width:0;background:" + ACCENT + ";transition:width .2s";
+            barBox.appendChild(bar);
+            buttons.classList.add("mp-row8");
+            buttons.appendChild(checkBtn);
+            buttons.appendChild(installBtn);
+
+            const mb = function (n) {
+                return (n / 1048576).toFixed(1) + " MB";
+            };
+
+            const paintUpdates = function () {
+
+                let st = updateState;
+
+                // The app's own answer when nothing was pushed yet
+                if (!st) {
+
+                    try {
+                        st = JSON.parse(String(host.updateState() || "{}"));
+                    } catch (e) {
+                        st = {};
+                    }
+
+                    updateState = st;
+                }
+
+                const rel = st.release || null;
+                const phase = st.phase || "idle";
+                const busy = phase === "checking" || phase === "downloading" || phase === "verifying";
+                const lines = ["Installed: " + (st.installed || VERSION)];
+
+                if (phase === "idle") {
+
+                    lines.push(st.message || (st.lastCheck > 0
+                        ? "Last checked " + new Date(st.lastCheck).toLocaleString()
+                        : "Not checked yet"));
+                } else if (phase === "available" && rel) {
+                    lines.push("Version " + rel.versionName + " is available" + (rel.size > 0 ? ", " + mb(rel.size) : ""));
+                } else if (phase === "downloading") {
+
+                    lines.push((st.message || "Downloading")
+                        + (st.percent >= 0 ? ", " + st.percent + "%" : "")
+                        + (st.total > 0 ? " of " + mb(st.total) : ""));
+                } else if (phase === "verifying") {
+                    lines.push("Checking the download");
+                } else {
+                    lines.push(st.message || "");
+                }
+
+                statusEl.textContent = lines.join("\n");
+                statusEl.style.color = phase === "error" ? "#ff6b6b" : st.downgrade ? "#f0c040" : "";
+                notesEl.textContent = rel && rel.notes ? "What is new: " + rel.notes : "";
+                notesEl.style.display = rel && rel.notes ? "" : "none";
+                barBox.style.display = phase === "downloading" || phase === "verifying" ? "" : "none";
+                bar.style.width = (phase === "verifying" ? 100 : Math.max(0, st.percent || 0)) + "%";
+                installBtn.style.display = rel || phase === "ready" || phase === "installing" ? "" : "none";
+                installBtn.textContent = rel ? "Download & install " + rel.versionName : "Download & install";
+                installBtn.disabled = busy;
+                checkBtn.disabled = busy;
+                installBtn.style.opacity = busy ? "0.5" : "";
+                checkBtn.style.opacity = busy ? "0.5" : "";
+
+                // Seen on the About page, the badge has done its work
+                if (updateBadgeOn && statusEl.offsetParent !== null) {
+                    setUpdateBadge(false);
+                }
+            };
+
+            updatePaint = paintUpdates;
+            aboutPage.appendChild(makeLabel("Updates"));
+            aboutPage.appendChild(makeHint("New versions of the app from the channel chosen. Stable is the GitHub releases, Release Candidate and Devel are test builds. Android installs a version only over an older one with the same signing key, and asks first."));
+            aboutPage.appendChild(makeDropRow("Channel", [
+                { label: "Stable (GitHub)", value: "stable" },
+                { label: "Release Candidate (valitron.se)", value: "rc" },
+                { label: "Devel (valitron.se)", value: "devel" }
+            ], function () {
+                return String(host.updateChannel() || "stable");
+            }, function (v) {
+
+                host.updateSetChannel(v);
+                updateState = null;
+                setUpdateBadge(false);
+                paintUpdates();
+            }));
+            aboutPage.appendChild(withHint(makeBoolRow("Check for updates automatically", function () {
+                return host.updateAuto() !== false;
+            }, function (v) {
+                host.updateSetAuto(v);
+            }), "As the app starts, at most every six hours. A new version found shows as a cyan gear, which opens this page."));
+            aboutPage.appendChild(statusEl);
+            aboutPage.appendChild(notesEl);
+            aboutPage.appendChild(barBox);
+            aboutPage.appendChild(buttons);
+            settingsRefreshers.push(function () {
+
+                updateState = null;
+                paintUpdates();
+            });
+            paintUpdates();
+        }
 
         if (isApkHost()) {
 

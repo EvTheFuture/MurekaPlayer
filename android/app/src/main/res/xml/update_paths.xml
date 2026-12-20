@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the update FileProvider may lend: the downloads folder in the
+     cache, cache/updates, nothing else -->
+<paths>
+    <cache-path name="updates" path="updates/" />
+</paths>

@@ -24,6 +24,10 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- New versions of the app installed from the About page, through
+         Android's installer, which asks first -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- Power saving that follows chosen Bluetooth devices, a car's for
          one: which devices are paired and which are connected. Android 12
          and later ask for it as Nearby devices -->
@@ -115,6 +119,18 @@
         <receiver
             android:name=".PairReply"
             android:exported="false" />
+
+        <!-- The downloaded update, cache/updates/update.apk, lent to
+             Android's installer -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updateprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
 
         <receiver
             android:name=".BootReceiver"
