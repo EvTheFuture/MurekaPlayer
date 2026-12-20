@@ -4,6 +4,20 @@
 
 In development.
 
+- **No shutdown countdown for a short Bluetooth drop or a reconnect.**
+  When the last chosen Bluetooth device goes, the power saving now first
+  waits 15 s quietly before its countdown and notice: a device back
+  within that time leaves nothing done, the hotspot as it is. Reconnect
+  Bluetooth holds it off for 45 s from its start and stops a countdown
+  already running. The log tells the wait and the hold. (2.0.1.449)
+- **The iPhone's crackle measures in the Android app.** Small crackles
+  came in the Android app as they did on the iPhone, where the sound
+  engine resting at a song change ended them. The sound profiles'
+  engine, which the Android app's song goes through, now rests between
+  two songs too, for the iPhone's rest of 1 s unless changed, and the
+  next song comes once it runs again. Under Developer, Android sound
+  tests: the switch for it, the rest in seconds, and Engine still and
+  Song still 1 s to try while it crackles. (2.0.1.449)
 - **Reconnect Bluetooth under Now playing and as a control button.** The
   Reconnect Bluetooth button is also under Now playing, below the car's
   cover connection, which is painted again 15 s after it is pressed. In

@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.448";
+    const VERSION = "2.0.1.449";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -4845,6 +4845,7 @@
             movingCovers: true,
             iosFreshStart: true,
             iosRestartBetween: true,
+            fxRestBetween: true,
             iosSettle: true,
             iosStillAfter: true,
             iosAmbientStart: true,
@@ -5131,6 +5132,7 @@
                     movingCovers: parsed.movingCovers !== false,
                     iosFreshStart: parsed.iosFreshStart !== false,
                     iosRestartBetween: parsed.iosRestartBetween !== false,
+                    fxRestBetween: parsed.fxRestBetween !== false,
                     iosSettle: parsed.iosSettle !== false,
                     iosStillAfter: parsed.iosStillAfter !== false,
                     iosAmbientStart: parsed.iosAmbientStart !== false,
@@ -23066,7 +23068,9 @@
                 return;
             }
 
-            restartIosEngineBetweenSongs(handleSongEnded);
+            restartIosEngineBetweenSongs(function () {
+                restFxBetweenSongs(handleSongEnded);
+            });
         });
 
         // A song that starts playing proves the audio base URL is correct
@@ -27751,7 +27755,10 @@
     // The iPhone sound tests' taps, each logged
     function iosTestEngineStill(btn) {
 
-        if (!iosCtx || !iosGain || !audio || audio.paused) {
+        // The iPhone's engine, else the sound profiles' one
+        const ctx = iosCtx && iosGain ? iosCtx : fxEngineNow();
+
+        if (!ctx || !audio || audio.paused) {
 
             buttonDone(btn, "No song through the engine", false);
             return;
@@ -27759,14 +27766,14 @@
 
         const ms = Math.max(100, iosRestMs());
 
-        dbgLog("Audio", "test: the sound engine stopped for " + ms + " ms, the song goes on, engine " + iosCtx.state);
+        dbgLog("Audio", "test: the sound engine stopped for " + ms + " ms, the song goes on, engine " + ctx.state);
 
-        iosCtx.suspend().then(function () {
+        ctx.suspend().then(function () {
 
             setTimeout(function () {
 
-                iosCtx.resume().then(function () {
-                    dbgLog("Audio", "test: the sound engine running again, " + iosCtx.state);
+                ctx.resume().then(function () {
+                    dbgLog("Audio", "test: the sound engine running again, " + ctx.state);
                 }, function (e) {
                     dbgLog("Audio", "test: the sound engine did not start again, " + errText(e));
                 });
@@ -28174,10 +28181,15 @@
 
     // then once the engine runs again, or after a wait should it not say
     function iosEngineRest(then, why) {
+        engineRest(iosCtx, iosRestMs(), then, why);
+    }
 
-        const ms = iosRestMs();
+    // A sound engine stopped for ms and started again, then then once it
+    // runs, or after 1.5 s more at the latest. The iPhone's and the sound
+    // profiles' engine alike
+    function engineRest(ctx, ms, then, why) {
 
-        if (!iosCtx || iosCtx.state !== "running" || ms <= 0) {
+        if (!ctx || ctx.state !== "running" || ms <= 0) {
 
             then();
             return;
@@ -28195,7 +28207,7 @@
 
             done = true;
             clearTimeout(safety);
-            dbgLog("Audio", "the sound engine " + iosCtx.state + " after its rest, " + Math.round(performance.now() - t0) + " ms"
+            dbgLog("Audio", "the sound engine " + ctx.state + " after its rest, " + Math.round(performance.now() - t0) + " ms"
                 + (late ? ", waited no longer" : ""));
             then();
         };
@@ -28203,7 +28215,7 @@
 
             setTimeout(function () {
 
-                iosCtx.resume().then(function () {
+                ctx.resume().then(function () {
                     go(false);
                 }, function () {
                     go(false);
@@ -28211,12 +28223,47 @@
             }, Math.max(0, ms - (performance.now() - t0)));
         };
 
-        dbgLog("Audio", "the sound engine rests " + ms + " ms, " + why + ", " + iosCtx.sampleRate + " Hz");
+        dbgLog("Audio", "the sound engine rests " + ms + " ms, " + why + ", " + ctx.sampleRate + " Hz");
         safety = setTimeout(function () {
             go(true);
         }, ms + 1500);
 
-        iosCtx.suspend().then(again, again);
+        ctx.suspend().then(again, again);
+    }
+
+    // The sound profiles' engine, the one the Android app's song goes
+    // through, when it does now
+    function fxEngineNow() {
+        return fxCtx && fxEl === audio && fxCtx.state === "running" ? fxCtx : null;
+    }
+
+    // Between two songs the sound profiles' engine rests, as the iPhone's
+    // does against its crackle: small crackles came in the Android app as
+    // well. The next song comes once it runs again, not when another was
+    // chosen meanwhile
+    function restFxBetweenSongs(then) {
+
+        const ctx = fxEngineNow();
+
+        if (!ctx || isIosLike() || settings.fxRestBetween === false) {
+
+            then();
+            return;
+        }
+
+        const el = audio;
+        const src = audio.src;
+
+        engineRest(ctx, iosRestMs(), function () {
+
+            if (audio !== el || audio.src !== src || !audio.ended) {
+
+                dbgLog("Audio", "another song was chosen meanwhile, the one that ended is not followed on");
+                return;
+            }
+
+            then();
+        }, "between two songs");
     }
 
     function iosSettleMs() {
@@ -63770,6 +63817,46 @@
             devPage.appendChild(makeLabel("While it crackles"));
             devPage.appendChild(makeHint("Each does one part of what a pause and play does: the sound engine stopped with the song going on, for the rest set above, the song stopped for a second and played on as it is, without loading it again, or a new sound engine and song element, the song going on where it was. Try one at a time, and note in the log which one ended the crackle."));
             devPage.appendChild(testRow);
+        }
+
+        // The same for the Android app, whose song goes through the sound
+        // profiles' engine
+        if (isApkHost() && !isIosLike()) {
+
+            devPage.appendChild(makeLabel("Android sound tests"));
+            devPage.appendChild(makeHint("Against small crackles, as the iPhone had after a song change, until a pause and play. Each is in the debug log as it is used, and the crackle meter there tells holes and sharp jumps in what the engine makes every 15 seconds."));
+            devPage.appendChild(withHint(makeBoolRow("Rest the sound engine between songs", function () {
+                return settings.fxRestBetween !== false;
+            }, function (v) {
+
+                settings.fxRestBetween = v;
+                saveSettings();
+                dbgLog("Audio", "rest the sound engine between songs " + (v ? "on" : "off"));
+            }), "The sound engine stopped for a while and started again as a song ends, before the next one, as ended the crackle on the iPhone. The next song comes that much later."));
+
+            const fxRestRow = makeStepperRow("The sound engine's rest, seconds", function () {
+                return iosRestClean(settings.iosRestSec);
+            }, function (v) {
+
+                settings.iosRestSec = iosRestClean(v);
+                saveSettings();
+                dbgLog("Audio", "the sound engine's rest " + settings.iosRestSec + " s");
+            }, 0, 3, 0.1);
+
+            devPage.appendChild(withHint(fxRestRow, "How long the engine rests between songs and for Engine still. 1 s ended the crackle on the iPhone; shorter keeps the gap between songs shorter."));
+
+            const fxTestRow = document.createElement("div");
+
+            fxTestRow.classList.add("mp-row8");
+            fxTestRow.appendChild(makeButton("Engine still", "#333", "#fff", function (ev) {
+                iosTestEngineStill(ev.currentTarget);
+            }));
+            fxTestRow.appendChild(makeButton("Song still 1 s", "#333", "#fff", function (ev) {
+                iosTestSongStill(ev.currentTarget);
+            }));
+            devPage.appendChild(makeLabel("While it crackles"));
+            devPage.appendChild(makeHint("Each does one part of what a pause and play does: the sound engine stopped with the song going on, for the rest set above, or the song stopped for a second and played on as it is. Try one at a time, and note which one ended the crackle, and whether a pause and play does."));
+            devPage.appendChild(fxTestRow);
         }
 
         devPage.appendChild(makeLabel("Other tools"));

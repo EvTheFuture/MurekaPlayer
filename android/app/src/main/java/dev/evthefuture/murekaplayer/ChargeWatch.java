@@ -112,6 +112,16 @@ final class ChargeWatch {
     // look, so only a change counts
     private static boolean btHere = false;
 
+    // The last chosen device gone is first waited on this long, quietly:
+    // a short drop, a car's own reconnect or Reconnect Bluetooth, comes
+    // back before anything is shown or stopped. While Reconnect Bluetooth
+    // runs the wait lasts at least until its hold ends
+    private static final long BT_AWAY_WAIT_MS = 15000;
+    private static final long BT_RECONNECT_HOLD_MS = 45000;
+    private static final Runnable BT_AWAY = ChargeWatch::bluetoothStillAway;
+    private static boolean btAwayPending = false;
+    private static long btHoldUntil = 0;
+
     // The hotspot is due to go off and waits for the browsers on it to go,
     // looked at every few seconds. The one that asked for it, so only its
     // coming back or its setting calls the wait off
@@ -169,6 +179,8 @@ final class ChargeWatch {
         }
 
         MAIN.removeCallbacks(TICK);
+        MAIN.removeCallbacks(BT_AWAY);
+        btAwayPending = false;
         stopHotspotWait();
         BtWatch.stop();
 
@@ -349,10 +361,67 @@ final class ChargeWatch {
         btHere = here;
 
         if (here) {
+
+            // Back within the wait: nothing was shown or stopped, nothing
+            // to undo, the hotspot left as it is
+            if (btAwayPending) {
+
+                btAwayPending = false;
+                MAIN.removeCallbacks(BT_AWAY);
+                Hub.note("Power", "a chosen Bluetooth device is back within the wait, nothing done");
+                return;
+            }
+
             back(BLUETOOTH);
         } else {
+
+            long wait = Math.max(BT_AWAY_WAIT_MS, btHoldUntil - System.currentTimeMillis());
+
+            btAwayPending = true;
+            MAIN.removeCallbacks(BT_AWAY);
+            MAIN.postDelayed(BT_AWAY, wait);
+            Hub.note("Power", "no chosen Bluetooth device connected, waiting " + (wait / 1000) + " s before counting down");
+        }
+    }
+
+    // The wait over: still away, the countdown starts, unless a reconnect
+    // hold has grown meanwhile
+    private static void bluetoothStillAway() {
+
+        if (ctx == null || !btAwayPending) {
+            return;
+        }
+
+        long held = btHoldUntil - System.currentTimeMillis();
+
+        if (held > 0) {
+
+            MAIN.postDelayed(BT_AWAY, held);
+            return;
+        }
+
+        btAwayPending = false;
+
+        if (!btHere) {
             away(BLUETOOTH);
         }
+    }
+
+    // Reconnect Bluetooth starting: the device going away for it starts no
+    // countdown, and one already running for it is stopped
+    static void holdBluetooth() {
+
+        MAIN.post(() -> {
+
+            btHoldUntil = System.currentTimeMillis() + BT_RECONNECT_HOLD_MS;
+            Hub.note("Power", "Reconnect Bluetooth, no countdown for the next " + (BT_RECONNECT_HOLD_MS / 1000) + " s");
+
+            if (BLUETOOTH.counting) {
+
+                Hub.note("Power", "Reconnect Bluetooth, the countdown stops");
+                cancel(BLUETOOTH, -3);
+            }
+        });
     }
 
     private static boolean anyAwayAction(Trigger t) {

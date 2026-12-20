@@ -465,6 +465,7 @@ final class BtAudio {
         final String who = nameOf(app, a);
 
         LAST.remove(a);
+        ChargeWatch.holdBluetooth();
         Hub.note("Bluetooth", who + ": disconnecting to connect again");
 
         RUN.execute(() -> {
