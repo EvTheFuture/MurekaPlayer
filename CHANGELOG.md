@@ -4,6 +4,32 @@
 
 In development.
 
+- **A new song's cover goes out with the song, from the phone's store.**
+  From a review of the Bluetooth cover code:
+  - A new song went to the media session at once without its cover,
+    often twice as its length came in, and the cover followed as a
+    change to the same song, which a head unit may skip. It now waits up
+    to 1.5 s for its cover and length and goes out once with both.
+  - The cover came from Mureka every time while online, past the covers
+    the phone keeps and fetches ahead, and after a failed download the
+    store downloaded it a second time. It now comes from the phone's
+    store, downloaded once into it when missing, else the player's copy.
+    A fetch for a song skipped meanwhile is dropped before it starts, so
+    skipping on a weak connection no longer piles up downloads ahead of
+    the playing song's cover. A cover that could not be had is tried
+    again when the internet comes back.
+  - A new song cancels a real cover still waiting to follow a loading
+    one, and nothing else is sent while that swap runs. A song started
+    from a pause gets no resend, it is new to the head unit already, and
+    no resend goes out before the cover has loaded.
+  - Reconnect Bluetooth starts the quiet time for resends and the look
+    at the head unit's cover connection itself, also when Android does
+    not tell of the device coming back.
+  - Two songs with the same title, line and length, as Mureka's pairs
+    can be, are told apart by their id and cover.
+  - Nothing is sent to the media session or put back in the
+    notifications once the app has ended.
+  (2.0.1.445)
 - **Settings open at once again, and Done keeps you in a sound
   profile's list.** Opening the settings puts every row in step with
   what is stored, through a list of refreshers. The sound profiles page

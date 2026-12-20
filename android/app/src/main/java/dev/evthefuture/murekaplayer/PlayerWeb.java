@@ -657,6 +657,10 @@ final class PlayerWeb {
         online = now;
         Hub.note("Network", now ? "the internet is back" : "the internet is gone");
 
+        if (now) {
+            PlayerService.networkBack();
+        }
+
         if (web != null) {
             web.evaluateJavascript("window.__murekaHostCommand && window.__murekaHostCommand(\"network\", " + now + ")", null);
         }

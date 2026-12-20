@@ -133,7 +133,8 @@ public class PlayerService extends Service implements Hub.Listener {
     private String title = "";
     private String subtitle = "";
     private long durationMs = 0;
-    private boolean playing = false;
+    // Read by the web view's bridge thread too, for Reconnect Bluetooth
+    private volatile boolean playing = false;
     private String shownKey = "";
     private String metaKey = "";
 
@@ -158,7 +159,7 @@ public class PlayerService extends Service implements Hub.Listener {
     // Pause when the Bluetooth output the music plays on goes away, and
     // whether the music plays in a browser rather than on the phone
     private boolean pauseOnDisconnect = false;
-    private boolean soundInBrowser = false;
+    private volatile boolean soundInBrowser = false;
 
     // Start playing when a Bluetooth output connects: never, if it was
     // playing when the last one went away, or always. Android reports the
@@ -216,9 +217,24 @@ public class PlayerService extends Service implements Hub.Listener {
     private static final long OWN_CHANGE_MS = 3000;
     private static final int CLAIM_SILENCE_MS = 300;
 
-    // The cover of the playing song, fetched once per song
-    private String artUrl = "";
+    // The cover of the playing song, fetched once per song. The address is
+    // read on the cover thread too, to drop a fetch a newer song made stale
+    private volatile String artUrl = "";
     private Bitmap art;
+
+    // A new song is sent once its cover and length are here, or when this
+    // runs out: sent first without them, the cover came as a change to a
+    // song already sent, which a head unit may skip as the same song
+    private long artWaitUntil = 0;
+    private static final long ART_WAIT_MS = 1500;
+
+    // While the loading cover is out and the real one is waiting to follow:
+    // nothing else is sent meanwhile, the real cover takes what changed
+    private boolean artSwapping = false;
+
+    // Set as the service ends: a late cover, or a real cover still waiting
+    // to follow the loading one, sends nothing to the released session
+    private boolean destroyed = false;
 
     // A picture sent in between when the cover is sent again, so the real
     // cover after it is a change a head unit cannot skip. Drawn once, when
@@ -919,6 +935,10 @@ public class PlayerService extends Service implements Hub.Listener {
     @Override
     public void onDestroy() {
 
+        // Callbacks still waiting on the main thread find it ended and send
+        // nothing, a real cover waiting to follow the loading one included
+        destroyed = true;
+        artRound++;
         Hub.removeListener(this);
         loud.shutdownNow();
         ChargeWatch.stop();
@@ -1030,6 +1050,9 @@ public class PlayerService extends Service implements Hub.Listener {
         artOnResume = s.optBoolean("artOnResume", false);
         artOnConnect = s.optBoolean("artOnConnect", false);
         coverResend = s.optString("coverResend", "title");
+
+        String songBefore = songId;
+
         songId = s.optString("id", "");
         pauseOnDisconnect = s.optBoolean("pauseOnDisconnect", false);
         playOnConnect = s.optString("playOnConnect", "never");
@@ -1074,6 +1097,18 @@ public class PlayerService extends Service implements Hub.Listener {
             wifiLock.release();
         }
 
+        boolean newSong = !cover.equals(artUrl) || !songId.equals(songBefore);
+
+        if (newSong) {
+
+            // A real cover still waiting to follow a loading one is for the
+            // song before, it goes no further
+            artRound++;
+            artSwapping = false;
+            artWaitUntil = System.currentTimeMillis() + ART_WAIT_MS;
+            main.postDelayed(this::updateMetadata, ART_WAIT_MS + 50);
+        }
+
         if (!cover.equals(artUrl)) {
 
             artUrl = cover;
@@ -1085,8 +1120,9 @@ public class PlayerService extends Service implements Hub.Listener {
 
         // Picking up again after a pause is where a head unit loses the
         // cover, and the metadata is the same as before, so nothing would be
-        // sent without this
-        if (playing && !wasPlaying && artOnResume) {
+        // sent without this. Not for another song started from a pause, that
+        // is news to the head unit already, and not before the cover is here
+        if (playing && !wasPlaying && artOnResume && !newSong) {
 
             if (System.currentTimeMillis() - btConnectedAt < CONNECT_QUIET_MS) {
                 Hub.note("Cover", "not sent again for this resume, Bluetooth connected or the app started a moment ago");
@@ -1109,6 +1145,20 @@ public class PlayerService extends Service implements Hub.Listener {
         updateNotification();
         updateSignin("no".equals(s.optString("signedIn", "unknown")),
             "yes".equals(s.optString("signedIn", "unknown")));
+    }
+
+    // The internet is back: the playing song's cover, when it could not be
+    // had, is tried again. Main thread
+    static void networkBack() {
+
+        PlayerService s = instance;
+
+        if (s == null || s.destroyed || s.art != null || s.artUrl.isEmpty()) {
+            return;
+        }
+
+        Hub.note("Cover", "the internet is back, the cover is tried again");
+        s.fetchArt(s.artUrl);
     }
 
     // Mureka turned the session down. An app in the background may not open
@@ -1171,6 +1221,17 @@ public class PlayerService extends Service implements Hub.Listener {
     // Send the song when something about it changed
     private void updateMetadata() {
 
+        if (destroyed || artSwapping) {
+            return;
+        }
+
+        // The cover and the length on their way: sent together once here
+        boolean missing = (art == null && !artUrl.isEmpty()) || durationMs <= 0;
+
+        if (missing && System.currentTimeMillis() < artWaitUntil) {
+            return;
+        }
+
         String key = metaKeyNow();
 
         if (key.equals(metaKey)) {
@@ -1184,7 +1245,7 @@ public class PlayerService extends Service implements Hub.Listener {
     // What the song sent last was, to tell a change from the same again
     private String metaKeyNow() {
 
-        return title + "|" + subtitle + "|" + durationMs + "|" + (art != null);
+        return songId + "|" + artUrl + "|" + title + "|" + subtitle + "|" + durationMs + "|" + (art != null);
     }
 
     // Hand the song to the media session with the given picture as its
@@ -1194,6 +1255,10 @@ public class PlayerService extends Service implements Hub.Listener {
     // and fetches its cover. Only while the setting is not "art" does the
     // song carry an id at all, so that way sends what it always did
     private void pushMetadata(Bitmap picture, boolean asOther) {
+
+        if (destroyed) {
+            return;
+        }
 
         boolean withId = !"art".equals(coverResend) && !songId.isEmpty();
         String shown = asOther && "title".equals(coverResend) ? title + " " : title;
@@ -1236,8 +1301,18 @@ public class PlayerService extends Service implements Hub.Listener {
             return;
         }
 
+        // Without the cover the real one would go out empty after the
+        // loading one, and the cover when it came be a change to the same
+        // song again
+        if (art == null) {
+
+            Hub.note("Cover", "not sent again, the cover has not loaded");
+            return;
+        }
+
         final int round = ++artRound;
 
+        artSwapping = true;
         pushMetadata(loadingArt(), true);
 
         // Counted as sent, so a state arriving meanwhile does not send the
@@ -1247,10 +1322,11 @@ public class PlayerService extends Service implements Hub.Listener {
 
         main.postDelayed(() -> {
 
-            if (round != artRound) {
+            if (round != artRound || destroyed) {
                 return;
             }
 
+            artSwapping = false;
             pushMetadata(art, false);
             metaKey = metaKeyNow();
             Hub.note("Cover", art != null ? "real cover sent" : "the real cover has not loaded yet");
@@ -1274,6 +1350,7 @@ public class PlayerService extends Service implements Hub.Listener {
     private void sendTestArt(String which) {
 
         artRound++;
+        artSwapping = false;
 
         if (title.isEmpty()) {
 
@@ -1423,6 +1500,20 @@ public class PlayerService extends Service implements Hub.Listener {
         final boolean wasPlaying = s.playing && !s.soundInBrowser;
 
         boolean taken = BtAudio.reconnect(s, address, connected -> MAIN.post(() -> {
+
+            // Connected again, the head unit is fetching the cover itself
+            // now: the quiet time for resends and the look at its cover
+            // connection, also when Android does not tell of the device
+            if (connected) {
+
+                s.btConnectedAt = System.currentTimeMillis();
+
+                synchronized (COVER_LOCK) {
+                    s.coverClients = null;
+                }
+
+                s.noteCoverClients(COVER_OPEN_MS);
+            }
 
             if (!s.resumeAfterReconnect) {
                 return;
@@ -2096,7 +2187,7 @@ public class PlayerService extends Service implements Hub.Listener {
 
         String key = title + "|" + subtitle + "|" + playing + "|" + (art != null) + "|" + carText() + "|" + metaSent;
 
-        if (key.equals(shownKey) || foregroundTypes == 0) {
+        if (destroyed || key.equals(shownKey) || foregroundTypes == 0) {
             return;
         }
 
@@ -2227,22 +2318,40 @@ public class PlayerService extends Service implements Hub.Listener {
 
         io.execute(() -> {
 
-            Bitmap bmp = PlayerWeb.hasNetwork() ? downloadArt(url) : null;
+            // Another song came while this one waited its turn: skipping on
+            // a weak connection piled up downloads for songs long gone
+            if (!url.equals(artUrl)) {
+                return;
+            }
 
-            if (bmp == null) {
+            // Mureka's covers through the phone's store, filled ahead of
+            // time: from there, else downloaded once into it, else the
+            // player's own copy. Others downloaded straight
+            Bitmap bmp;
+
+            if (Mureka.isUrl(url)) {
                 bmp = storedArt(url);
+            } else {
+                bmp = PlayerWeb.hasNetwork() ? downloadArt(url) : null;
             }
 
             final Bitmap done = bmp;
 
             main.post(() -> {
 
-                if (url.equals(artUrl) && done != null) {
-
-                    art = done;
-                    updateMetadata();
-                    updateNotification();
+                if (destroyed || !url.equals(artUrl)) {
+                    return;
                 }
+
+                // Had or not, the song waits for it no longer
+                artWaitUntil = 0;
+
+                if (done != null) {
+                    art = done;
+                }
+
+                updateMetadata();
+                updateNotification();
             });
         });
     }
@@ -2294,7 +2403,7 @@ public class PlayerService extends Service implements Hub.Listener {
 
         if (file == null) {
 
-            Hub.note("Cover", "no stored copy on the phone either");
+            Hub.note("Cover", "could not be had, from the phone's store, Mureka or the player's copy");
             return null;
         }
 
@@ -2306,7 +2415,7 @@ public class PlayerService extends Service implements Hub.Listener {
             if (bmp == null) {
                 Hub.note("Cover", "the stored copy could not be read");
             } else {
-                Hub.note("Cover", "the stored copy goes out, " + bmp.getWidth() + "x" + bmp.getHeight());
+                Hub.note("Cover", "loaded " + bmp.getWidth() + "x" + bmp.getHeight() + " from the phone's store");
             }
 
             return fitArt(bmp);
