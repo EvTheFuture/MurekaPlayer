@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.446";
+    const VERSION = "2.0.1.447";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -22517,12 +22517,38 @@
                 fxCut.Q.value = 0.7;
                 fxCut.connect(fxBands[0]);
                 fxComp.connect(fxOut);
-                fxOut.connect(fxCtx.destination);
+
+                // The crackle meter last, passing the sound on unchanged, so
+                // the log tells whether a crackle is in what this engine
+                // makes or comes after it. Not where the iPhone's engine
+                // has it already
+                if (!crackleNode) {
+
+                    try {
+
+                        crackleNode = fxCtx.createAnalyser();
+                        crackleNode.fftSize = 32768;
+                        crackleBuf = new Float32Array(crackleNode.fftSize);
+                        fxOut.connect(crackleNode);
+                        crackleNode.connect(fxCtx.destination);
+                        setInterval(crackleLook, 1000);
+                    } catch (e) {
+
+                        crackleNode = null;
+                        crackleBuf = null;
+                        fxOut.connect(fxCtx.destination);
+                    }
+                } else {
+                    fxOut.connect(fxCtx.destination);
+                }
             }
 
             fxCtx.createMediaElementSource(audio).connect(fxCut);
             fxEl = audio;
-            dbgLog("Sound", "the song goes through the sound profile");
+            dbgLog("Sound", "the song goes through the sound profile, " + fxCtx.sampleRate + " Hz, the engine "
+                + fxCtx.state + (typeof fxCtx.baseLatency === "number" ? ", base " + Math.round(fxCtx.baseLatency * 1000) + " ms" : "")
+                + (typeof fxCtx.outputLatency === "number" ? ", out " + Math.round(fxCtx.outputLatency * 1000) + " ms" : "")
+                + (crackleNode ? ", the crackle meter on" : ""));
             applySound();
 
             return true;

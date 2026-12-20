@@ -4,6 +4,16 @@
 
 In development.
 
+- **The crackle meter in the Android app.** The app's sound runs through
+  its own sound engine for the sound profiles, also with no profile for
+  the output. The crackle meter, so far only on the iPhone's engine, now
+  sits last in that one too, passing the sound on unchanged: every 15 s
+  the debug log tells the holes and sharp jumps in what the engine
+  makes. Holes there mean the engine itself misses its turns, none while
+  it crackles means the crackle comes after it, on the way out or over
+  Bluetooth. The line that the song goes through the sound profile now
+  also tells the engine's sample rate, its state and its delays.
+  (2.0.1.447)
 - **Cover test and the car's cover connection under Now playing.** The
   Send loading cover and Send real cover buttons are also under Now
   playing, by the settings they try out. Below them, Car's cover
