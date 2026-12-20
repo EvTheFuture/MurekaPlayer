@@ -24,11 +24,13 @@ package dev.evthefuture.murekaplayer;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.InstallSourceInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -499,8 +501,39 @@ final class AppUpdater {
         to(c, "idle", "Channel " + ch + ", press Check now");
     }
 
+    // On unless the app came from F-Droid, which updates it itself: there
+    // off until switched on, Check now works either way
     static boolean autoCheck(Context c) {
-        return prefs(c).getBoolean("auto", true);
+        return prefs(c).getBoolean("auto", !fromFdroid(c));
+    }
+
+    // The app store that installed the app, empty for adb or a file
+    static String installer(Context c) {
+
+        try {
+
+            PackageManager pm = c.getPackageManager();
+
+            if (Build.VERSION.SDK_INT >= 30) {
+
+                InstallSourceInfo info = pm.getInstallSourceInfo(c.getPackageName());
+                String name = info.getInstallingPackageName();
+
+                return name == null ? "" : name;
+            }
+
+            String name = pm.getInstallerPackageName(c.getPackageName());
+
+            return name == null ? "" : name;
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            return "";
+        }
+    }
+
+    // F-Droid's own client, its privileged extension and its basic client
+    // all name themselves org.fdroid
+    static boolean fromFdroid(Context c) {
+        return installer(c).startsWith("org.fdroid.");
     }
 
     static void setAuto(Context c, boolean on) {
@@ -558,6 +591,7 @@ final class AppUpdater {
             o.put("message", message);
             o.put("channel", channel(c));
             o.put("auto", autoCheck(c));
+            o.put("fdroid", fromFdroid(c));
             o.put("installed", installedName(c));
             o.put("installedCode", installedCode(c));
             o.put("bytes", bytes);

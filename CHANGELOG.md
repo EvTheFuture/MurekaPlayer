@@ -4,6 +4,11 @@
 
 In development.
 
+- **No automatic update checks for an F-Droid install.** When F-Droid
+  installed the app, it updates the app itself, so Check for updates
+  automatically starts off there, said under the switch on About. It
+  can still be switched on, and Check now works either way.
+  (2.0.1.451)
 - **Updates of the Android app from three channels.** Under About,
   Updates: Channel, Stable (GitHub), Release Candidate (valitron.se) or
   Devel (valitron.se), Check for updates automatically, Check now, the

@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.450";
+    const VERSION = "2.0.1.451";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -64092,11 +64092,22 @@
                 setUpdateBadge(false);
                 paintUpdates();
             }));
+            // Installed from F-Droid, which updates it, the automatic check
+            // starts off
+            let fromFdroid = false;
+
+            try {
+                fromFdroid = JSON.parse(String(host.updateState() || "{}")).fdroid === true;
+            } catch (e) {
+                fromFdroid = false;
+            }
+
             aboutPage.appendChild(withHint(makeBoolRow("Check for updates automatically", function () {
                 return host.updateAuto() !== false;
             }, function (v) {
                 host.updateSetAuto(v);
-            }), "As the app starts, at most every six hours. A new version found shows as a cyan gear, which opens this page."));
+            }), "As the app starts, at most every six hours. A new version found shows as a cyan gear, which opens this page."
+                + (fromFdroid ? " Installed from F-Droid, which updates the app itself, so this starts off here. Check now works either way." : "")));
             aboutPage.appendChild(statusEl);
             aboutPage.appendChild(notesEl);
             aboutPage.appendChild(barBox);
