@@ -4,6 +4,20 @@
 
 In development.
 
+- **Settings open at once again, and Done keeps you in a sound
+  profile's list.** Opening the settings puts every row in step with
+  what is stored, through a list of refreshers. The sound profiles page
+  is drawn anew whenever a speaker connects or goes, the profile in use
+  changes or a live profile is tried, and each time its rows added a
+  new set to that list, one or more for every speaker listed, while the
+  old ones stayed. Opening the settings ran them all, so it grew slower
+  the longer the app ran, up to a second. The sound profiles, a
+  profile being edited and the button groups now keep the refreshers of
+  their last drawing only: in a test 10 new profiles left the list at
+  158, where it grew from 162 to 292 before. Done at the top while a
+  sound profile is edited, as after New profile, goes back to Sound
+  profiles like the way back on the page, instead of closing the
+  settings. (2.0.1.444)
 - **Plays on after Reconnect Bluetooth, and no Android log line lost.**
   After Reconnect Bluetooth the car connected again but the music
   stayed paused. Playing on hung on Android telling of the audio device

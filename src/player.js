@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.443";
+    const VERSION = "2.0.1.444";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -2105,6 +2105,36 @@
     // Every settings row registers a redraw here, so opening the panel can put
     // all of them back in step with what is actually stored
     const settingsRefreshers = [];
+
+    // A part of the settings drawn anew, the sound profiles say: the
+    // refreshers its rows add as it is drawn are taken back out of the
+    // panel's list and kept in own, in place of those of the last time.
+    // Left in the list, each redraw added a set, never let go, and opening
+    // the settings ran them all, slower the longer the app ran. draw gives
+    // false when it found nothing to draw anew
+    function redrawRefreshing(own, draw) {
+
+        const before = settingsRefreshers.length;
+        const drew = draw();
+        const added = settingsRefreshers.splice(before);
+
+        if (drew === false) {
+            return;
+        }
+
+        own.length = 0;
+        added.forEach(function (fn) {
+            own.push(fn);
+        });
+    }
+
+    // The refreshers kept by redrawRefreshing, run as one
+    function runRefreshers(own) {
+
+        own.slice().forEach(function (fn) {
+            fn();
+        });
+    }
 
     // The gaps between the phone's volume steps being trained by ear
     let volTraining = false;
@@ -60846,7 +60876,21 @@
         heading.textContent = "Settings";
         heading.classList.add("mp-bold");
 
-        const doneBtn = makeButton("Done", ACCENT, "#000", closeSettings);
+        // Done while a sound profile is edited is done with the profile,
+        // back to the list of them, as its own way back. Elsewhere it closes
+        // the settings
+        const doneBtn = makeButton("Done", ACCENT, "#000", function () {
+
+            const page = settingsWebAct ? settingsPageWeb : settingsPageNow;
+
+            if (page === "soundedit") {
+
+                showSettingsPage("sound");
+                return;
+            }
+
+            closeSettings();
+        });
         doneBtn.style.flex = "0 0 auto";
         doneBtn.style.padding = "6px 14px";
 
@@ -62115,14 +62159,14 @@
 
         groupsBox.classList.add("mp-col12");
 
-        const drawGroups = function () {
+        const drawGroupsNow = function () {
 
             const key = ctlGroups().map(function (g) {
                 return g.id;
             }).join(",");
 
             if (key === groupsKey) {
-                return;
+                return false;
             }
 
             groupsKey = key;
@@ -62246,8 +62290,16 @@
             groupsBox.appendChild(add);
         };
 
+        const groupsOwn = [];
+        const drawGroups = function () {
+            redrawRefreshing(groupsOwn, drawGroupsNow);
+        };
+
         drawGroups();
         settingsRefreshers.push(drawGroups);
+        settingsRefreshers.push(function () {
+            runRefreshers(groupsOwn);
+        });
 
         // The groups are shared by every bar, listed under it
         groupsPage.appendChild(makeLabel("Button groups"));
@@ -64010,7 +64062,7 @@
             return box;
         };
 
-        const drawSound = function () {
+        const drawSoundNow = function () {
 
             const sd = sound();
             const devs = isApkHost() ? soundDevices() : [];
@@ -64022,7 +64074,7 @@
             sd.on && activeSound().profile ? activeSound().profile.id : "", activeSound().where]);
 
             if (key === soundKey) {
-                return;
+                return false;
             }
 
             soundKey = key;
@@ -64835,7 +64887,12 @@
 
         soundEditBox.classList.add("mp-col12");
 
-        const drawSoundEdit = function () {
+        const soundOwn = [];
+        const drawSound = function () {
+            redrawRefreshing(soundOwn, drawSoundNow);
+        };
+
+        const drawSoundEditNow = function () {
 
             const live = soundEditId === "live";
             const edit = live ? (liveSound() ? soundLive.profile : null) : soundProfile(soundEditId);
@@ -64862,7 +64919,7 @@
             const key = JSON.stringify([edit.id, edit.night, lowerVolumeOffered(), sound().profiles.length, live ? soundLive.n : 0, live ? liveFromName() : ""]);
 
             if (key === soundEditKey) {
-                return;
+                return false;
             }
 
             soundEditKey = key;
@@ -65199,6 +65256,11 @@
         };
 
         // A profile's editor opened, drawn for it
+        const soundEditOwn = [];
+        const drawSoundEdit = function () {
+            redrawRefreshing(soundEditOwn, drawSoundEditNow);
+        };
+
         const openSoundEdit = function (id) {
 
             soundEditId = id;
@@ -65213,6 +65275,11 @@
         drawSound();
         settingsRefreshers.push(drawSound);
         settingsRefreshers.push(drawSoundEdit);
+        settingsRefreshers.push(function () {
+
+            runRefreshers(soundOwn);
+            runRefreshers(soundEditOwn);
+        });
         soundPage.appendChild(soundBox);
         soundEditPage.appendChild(soundEditBox);
 
