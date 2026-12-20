@@ -8165,6 +8165,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/><circle cx="18" cy="18" r="3"/></svg>
         </button>
         <button class="ctl" id="miniBtn" type="button" data-label="List" aria-label="Song list on the main page" data-icon="miniList"></button>
+        <button class="ctl" id="reconnectBtn" type="button" title="Reconnect Bluetooth" data-label="Reconnect" aria-label="Reconnect Bluetooth" data-icon="reconnect"></button>
     </div>
     <div id="bottom">
         <div id="phoneHead">
@@ -8996,6 +8997,9 @@
             ["path", { d: "M12 8v8" }],
             ["path", { d: "M8 12h8" }]
         ],
+        reconnect: [
+            ["polyline", { points: "6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5" }]
+        ],
         speaker: [
             ["polygon", { points: "11 5 6 9 2 9 2 15 6 15 11 19 11 5" }],
             ["path", { d: "M15.54 8.46a5 5 0 0 1 0 7.07" }],
@@ -9387,9 +9391,10 @@
         together: { label: "Together", icon: "together", el: "togetherBtn" },
         chat: { label: "Chat", icon: "chat", el: "chatBtn" },
         songs: { label: "Songs", icon: "songs", el: "browseBtn" },
-        minilist: { label: "List", icon: "miniList", el: "miniBtn" }
+        minilist: { label: "List", icon: "miniList", el: "miniBtn" },
+        reconnect: { label: "Reconnect", icon: "reconnect", el: "reconnectBtn" }
     };
-    const CONTROL_ORDER = ["prev", "play", "stop", "next", "shuffle", "repeat", "published", "vocals", "rate", "sets", "night", "eq", "filters", "playlists", "toplaylist", "create", "together", "chat", "songs", "minilist"];
+    const CONTROL_ORDER = ["prev", "play", "stop", "next", "shuffle", "repeat", "published", "vocals", "rate", "sets", "night", "eq", "filters", "playlists", "toplaylist", "create", "together", "chat", "songs", "minilist", "reconnect"];
 
     // The Wi-Fi icons, wifi0 to wifi3 by the bars lit, wifiOff struck
     // through, shaped in src/shared/misc.js like the phone's own
@@ -41256,6 +41261,11 @@
     }
 
     $("createBtn").addEventListener("click", openCreatePop);
+
+    // The phone disconnects its Bluetooth output and connects it again
+    $("reconnectBtn").addEventListener("click", function () {
+        send("reconnect");
+    });
     $("browseCreate").addEventListener("click", openCreatePop);
     $("miniCreate").addEventListener("click", openCreatePop);
     $("crClose").addEventListener("click", closeCreatePop);

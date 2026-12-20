@@ -4,6 +4,14 @@
 
 In development.
 
+- **Reconnect Bluetooth under Now playing and as a control button.** The
+  Reconnect Bluetooth button is also under Now playing, below the car's
+  cover connection, which is painted again 15 s after it is pressed. In
+  the app it can also be put among the control buttons, in the bar, in
+  a button group and in the web view's bar, with the Bluetooth mark, as
+  Reconnect; the web view's button asks the phone to do it. Like Chat it
+  stays out of a bar until put there. The log says where each reconnect
+  was asked from. (2.0.1.448)
 - **The crackle meter in the Android app.** The app's sound runs through
   its own sound engine for the sound profiles, also with no profile for
   the output. The crackle meter, so far only on the iPhone's engine, now

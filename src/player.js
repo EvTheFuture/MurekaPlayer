@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.447";
+    const VERSION = "2.0.1.448";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -35200,7 +35200,7 @@
     // The web view has two more: Songs, which opens the whole song list with
     // a tap and the small one over the main page with a swipe up, and List,
     // which opens the small one with a tap. Either or both can be used
-    const WEB_CONTROL_NAMES = CONTROL_NAMES.concat(["together", "chat", "songs", "minilist"]);
+    const WEB_CONTROL_NAMES = CONTROL_NAMES.concat(["together", "chat", "songs", "minilist", "reconnect"]);
 
     // The buttons a bar can hold, by its setting or by mobile or web. The
     // bars take the button groups as well, a group holds buttons only, every
@@ -35215,7 +35215,8 @@
 
         // Listening together is the app's own, the web view has it as well,
         // and the room's chat, a button left out until it is put in a bar
-        const own = base === CONTROL_NAMES && syncAvailable() ? ["together", "chat"] : [];
+        const own = (base === CONTROL_NAMES && syncAvailable() ? ["together", "chat"] : [])
+            .concat(base === CONTROL_NAMES && reconnectAvailable() ? ["reconnect"] : []);
 
         return base.concat(own, ctlGroups().map(function (g) {
             return g.id;
@@ -35405,6 +35406,10 @@
 
         if (name === "create") {
             return iconCreate();
+        }
+
+        if (name === "reconnect") {
+            return iconReconnect();
         }
 
         // The web view's two list buttons, drawn as they are there
@@ -48257,6 +48262,29 @@
     const syncMembers = new Map();
     const syncPainters = [];
 
+    // Reconnect Bluetooth is the app's own, with the helper's commands
+    function reconnectAvailable() {
+        return isApkHost() && typeof window.MurekaHost.reconnectBluetooth === "function";
+    }
+
+    // The Bluetooth device the music goes to disconnected and connected
+    // again, for a car that fetches no covers any more. Empty when it
+    // started, else why it did not, also on the status line
+    function reconnectBluetoothNow(from) {
+
+        if (!reconnectAvailable()) {
+            return "Only in the app";
+        }
+
+        const why = String(window.MurekaHost.reconnectBluetooth() || "");
+
+        dbgLog("Bluetooth", "Reconnect Bluetooth from " + from + ": " + (why || "started")
+            + (currentSong ? ", " + (audio && !audio.paused ? "playing " : "paused at ") + "\"" + (currentSong.title || "Untitled") + "\"" : ", nothing loaded"));
+        setStatus(why || "Connecting Bluetooth again");
+
+        return why;
+    }
+
     function syncAvailable() {
         return isApkHost() && !!window.MurekaHost && typeof window.MurekaHost.syncLead === "function";
     }
@@ -52068,6 +52096,8 @@
             }
         } else if (cmd === "night") {
             setNight(typeof arg === "boolean" ? arg : undefined);
+        } else if (cmd === "reconnect") {
+            reconnectBluetoothNow("the web view");
         } else if (cmd === "setSort") {
 
             if (setSortChoices().some(function (x) {
@@ -54173,6 +54203,14 @@
             // The page for making songs
             create: makeIconButton(iconCreate(), "Create songs", openCreate)
         };
+
+        // Reconnect Bluetooth, in the app
+        if (reconnectAvailable()) {
+
+            controlButtons.reconnect = makeIconButton(iconReconnect(), "Reconnect Bluetooth", function () {
+                reconnectBluetoothNow("its button");
+            });
+        }
 
         // Listening together on or off, in the app
         if (syncAvailable()) {
@@ -56851,6 +56889,10 @@
             return "Playlists";
         }
 
+        if (name === "reconnect") {
+            return "Reconnect";
+        }
+
         return name ? name.charAt(0).toUpperCase() + name.slice(1) : "";
     }
 
@@ -57263,6 +57305,11 @@
     }
 
     // A ring with a plus, for making songs
+    // The Bluetooth mark, for Reconnect Bluetooth
+    function iconReconnect() {
+        return makeSvgIcon([["polyline", { points: "6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5" }]]);
+    }
+
     function iconCreate() {
 
         return makeSvgIcon([
@@ -61854,6 +61901,18 @@
                 nowPage.appendChild(connNow);
                 nowPage.appendChild(connList);
                 nowPage.appendChild(connCheck);
+
+                if (reconnectAvailable()) {
+
+                    nowPage.appendChild(makeHint("Reconnect Bluetooth disconnects the Bluetooth device the music goes to and connects it again, so the car opens its cover connection anew. The music pauses for a few seconds and plays on. It can also be put among the control buttons."));
+                    nowPage.appendChild(makeButton("Reconnect Bluetooth", "#333", "#fff", function (ev) {
+
+                        const why = reconnectBluetoothNow("Now playing");
+
+                        buttonDone(ev.currentTarget, why || "Reconnecting", !why);
+                        setTimeout(paintConn, 15000);
+                    }));
+                }
                 settingsRefreshers.push(paintConn);
 
                 // Fresh while the page is in view
@@ -63745,11 +63804,8 @@
 
             devPage.appendChild(makeHint("When the car shows no covers any more, its cover connection is gone, the debug log says so after a cover is sent. The phone cannot open it again, the car does when the phone connects: this disconnects the Bluetooth device the music goes to and connects it again. The music pauses for a few seconds and plays on. Needs the hotspot helper."));
             devPage.appendChild(makeButton("Reconnect Bluetooth", "#333", "#fff", function (ev) {
-                const why = String(window.MurekaHost.reconnectBluetooth() || "");
+                const why = reconnectBluetoothNow("Developer");
 
-                dbgLog("Bluetooth", "Reconnect Bluetooth pressed: " + (why || "started")
-                    + (currentSong ? ", " + (audio && !audio.paused ? "playing " : "paused at ") + "\"" + (currentSong.title || "Untitled") + "\"" : ", nothing loaded"));
-                setStatus(why || "Connecting Bluetooth again");
                 buttonDone(ev.currentTarget, why || "Reconnecting", !why);
             }));
         }
@@ -93800,6 +93856,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/><circle cx="18" cy="18" r="3"/></svg>
         </button>
         <button class="ctl" id="miniBtn" type="button" data-label="List" aria-label="Song list on the main page" data-icon="miniList"></button>
+        <button class="ctl" id="reconnectBtn" type="button" title="Reconnect Bluetooth" data-label="Reconnect" aria-label="Reconnect Bluetooth" data-icon="reconnect"></button>
     </div>
     <div id="bottom">
         <div id="phoneHead">
@@ -94631,6 +94688,9 @@
             ["path", { d: "M12 8v8" }],
             ["path", { d: "M8 12h8" }]
         ],
+        reconnect: [
+            ["polyline", { points: "6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5" }]
+        ],
         speaker: [
             ["polygon", { points: "11 5 6 9 2 9 2 15 6 15 11 19 11 5" }],
             ["path", { d: "M15.54 8.46a5 5 0 0 1 0 7.07" }],
@@ -95022,9 +95082,10 @@
         together: { label: "Together", icon: "together", el: "togetherBtn" },
         chat: { label: "Chat", icon: "chat", el: "chatBtn" },
         songs: { label: "Songs", icon: "songs", el: "browseBtn" },
-        minilist: { label: "List", icon: "miniList", el: "miniBtn" }
+        minilist: { label: "List", icon: "miniList", el: "miniBtn" },
+        reconnect: { label: "Reconnect", icon: "reconnect", el: "reconnectBtn" }
     };
-    const CONTROL_ORDER = ["prev", "play", "stop", "next", "shuffle", "repeat", "published", "vocals", "rate", "sets", "night", "eq", "filters", "playlists", "toplaylist", "create", "together", "chat", "songs", "minilist"];
+    const CONTROL_ORDER = ["prev", "play", "stop", "next", "shuffle", "repeat", "published", "vocals", "rate", "sets", "night", "eq", "filters", "playlists", "toplaylist", "create", "together", "chat", "songs", "minilist", "reconnect"];
 
     // The Wi-Fi icons, wifi0 to wifi3 by the bars lit, wifiOff struck
     // through, shaped in src/shared/misc.js like the phone's own
@@ -126891,6 +126952,11 @@
     }
 
     $("createBtn").addEventListener("click", openCreatePop);
+
+    // The phone disconnects its Bluetooth output and connects it again
+    $("reconnectBtn").addEventListener("click", function () {
+        send("reconnect");
+    });
     $("browseCreate").addEventListener("click", openCreatePop);
     $("miniCreate").addEventListener("click", openCreatePop);
     $("crClose").addEventListener("click", closeCreatePop);
