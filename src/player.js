@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.445";
+    const VERSION = "2.0.1.446";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -61758,7 +61758,86 @@
                 publishHostSoon();
             });
 
-            nowPage.appendChild(withHint(resendRow, "The cover goes out twice: first a loading picture, then the song's own two seconds later. Android only tells the car about a new cover when the song's text changes, so New title, the one to use, adds an invisible space to the title with the loading picture. New song changes only the song's id, Cover only just the picture. Used by the two switches above and by the cover test under Developer."));
+            nowPage.appendChild(withHint(resendRow, "The cover goes out twice: first a loading picture, then the song's own two seconds later. Android only tells the car about a new cover when the song's text changes, so New title, the one to use, adds an invisible space to the title with the loading picture. New song changes only the song's id, Cover only just the picture. Used by the two switches above and by the cover test below."));
+
+            // The cover test, as under Developer, here by the settings it
+            // tries out
+            const nowCoverRow = document.createElement("div");
+
+            nowCoverRow.classList.add("mp-row8");
+            nowCoverRow.appendChild(makeButton("Send loading cover", "#333", "#fff", function (ev) {
+                const ok = sendCoverTest("loading");
+
+                buttonDone(ev.currentTarget, ok ? "Sent" : "Could not send", ok);
+            }));
+            nowCoverRow.appendChild(makeButton("Send real cover", "#333", "#fff", function (ev) {
+                const ok = sendCoverTest("real");
+
+                buttonDone(ev.currentTarget, ok ? "Sent" : "Could not send", ok);
+            }));
+            nowPage.appendChild(makeLabel("Cover test"));
+            nowPage.appendChild(makeHint("Sends the playing song with the loading ring as its cover, or with its own cover again, the way chosen above, to see what the car shows. Either stays until the song changes."));
+            nowPage.appendChild(nowCoverRow);
+
+            // The head unit's cover connection: a car fetches covers over a
+            // connection of its own, and without it none arrives whatever
+            // is sent. Looked at every half minute while Bluetooth is
+            // connected, the changes kept with their times
+            if (typeof window.MurekaHost.coverConnection === "function") {
+
+                const connNow = document.createElement("div");
+                const connList = document.createElement("div");
+                const connCheck = makeButton("Check now", "#333", "#fff", function (ev) {
+
+                    window.MurekaHost.checkCoverConnection();
+                    buttonDone(ev.currentTarget, "Checking", true);
+                    setTimeout(paintConn, 1500);
+                });
+
+                connNow.style.cssText = "font-size:13px;line-height:1.4;margin:2px 0 6px";
+                connList.style.cssText = "font-size:11px;color:#aaa;line-height:1.5;white-space:pre-wrap;"
+                    + "font-family:monospace;max-height:220px;overflow-y:auto;margin-bottom:6px";
+
+                const paintConn = function () {
+
+                    if (!connNow.isConnected) {
+                        return;
+                    }
+
+                    let c = {};
+
+                    try {
+                        c = JSON.parse(String(window.MurekaHost.coverConnection() || "{}"));
+                    } catch (e) {
+                        c = {};
+                    }
+
+                    const said = typeof c.now === "string" && c.now ? c.now : "not looked at yet";
+                    const now = said.charAt(0).toUpperCase() + said.slice(1);
+                    const checked = typeof c.checked === "number" && c.checked > 0
+                        ? ", looked at " + new Date(c.checked).toLocaleTimeString([], { hour12: false })
+                        : "";
+                    const lines = Array.isArray(c.history) ? c.history : [];
+
+                    connNow.textContent = "Now: " + now + checked;
+                    connList.textContent = lines.length ? lines.join("\n") : "No changes yet";
+                };
+
+                nowPage.appendChild(makeLabel("Car's cover connection"));
+                nowPage.appendChild(makeHint("A car fetches covers over a connection of its own, which only the car can open. Open for an address means it can fetch covers, Not open means none can arrive whatever is sent. Looked at every 30 seconds while Bluetooth is connected, the changes listed newest first with Bluetooth coming and going. Needs the hotspot helper."));
+                nowPage.appendChild(connNow);
+                nowPage.appendChild(connList);
+                nowPage.appendChild(connCheck);
+                settingsRefreshers.push(paintConn);
+
+                // Fresh while the page is in view
+                setInterval(function () {
+
+                    if (connNow.offsetParent !== null) {
+                        paintConn();
+                    }
+                }, 3000);
+            }
         }
 
         // Play counts: Mureka's lists carry none, each song is asked for

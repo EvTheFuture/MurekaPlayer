@@ -1638,6 +1638,27 @@ final class PlayerWeb {
             PlayerService.testArt(which == null ? "" : which);
         }
 
+        // The head unit's cover connection for the settings, JSON: now,
+        // checked, history newest first
+        @JavascriptInterface
+        public String coverConnection() {
+
+            if (!onMureka) {
+                return "{}";
+            }
+
+            return PlayerService.coverConnection();
+        }
+
+        // The settings' Check now for the cover connection
+        @JavascriptInterface
+        public void checkCoverConnection() {
+
+            if (onMureka) {
+                PlayerService.checkCoverConnection();
+            }
+        }
+
         // The debug button that disconnects the Bluetooth output and
         // connects it again. Empty when it started, else why it did not
         @JavascriptInterface

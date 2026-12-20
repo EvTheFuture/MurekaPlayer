@@ -65,9 +65,13 @@ import android.view.KeyEvent;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.text.SimpleDateFormat;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -179,6 +183,18 @@ public class PlayerService extends Service implements Hub.Listener {
     private static final long COVER_FETCH_MS = 2500;
     private static final long COVER_OPEN_MS = 12000;
     private String coverClients = null;
+
+    // What the cover connection did, newest last, with Bluetooth coming and
+    // going between, for the settings to show whether the car ever opens
+    // it. Guarded by COVER_LOCK
+    private final ArrayDeque<String> coverHistory = new ArrayDeque<>();
+    private static final int COVER_HISTORY_KEEP = 60;
+    private long coverCheckedAt = 0;
+
+    // While a Bluetooth output is connected the connection is looked at
+    // this often, so a car that opens it late, or never, shows. Also after
+    // an update with the car connected, which no connection event tells
+    private static final long COVER_WATCH_MS = 30000;
     private boolean firstDeviceReport = true;
 
     // Android's warning before loud music, kept away while the setting is
@@ -280,6 +296,7 @@ public class PlayerService extends Service implements Hub.Listener {
 
         super.onCreate();
         CarVpn.init(this);
+        main.postDelayed(this::watchCover, 20000);
 
         NotificationManager nm = getSystemService(NotificationManager.class);
         NotificationChannel channel = new NotificationChannel(CHANNEL, "Playback", NotificationManager.IMPORTANCE_LOW);
@@ -1408,6 +1425,12 @@ public class PlayerService extends Service implements Hub.Listener {
     // drive it went away. Looked at after each cover sent again and a while
     // after Bluetooth connects
     private void noteCoverClients(final long waitMs) {
+        noteCoverClients(waitMs, 3);
+    }
+
+    // As above, with the times the helper is waited for when it is not
+    // running yet
+    private void noteCoverClients(final long waitMs, final int retries) {
 
         final android.content.Context c = getApplicationContext();
 
@@ -1422,7 +1445,7 @@ public class PlayerService extends Service implements Hub.Listener {
             String said = Hotspot.coverArtState(c);
 
             // After an update the helper starts some seconds after the app
-            for (int i = 0; said == null && i < 3; i++) {
+            for (int i = 0; said == null && i < retries; i++) {
 
                 try {
                     Thread.sleep(10000);
@@ -1457,15 +1480,108 @@ public class PlayerService extends Service implements Hub.Listener {
 
             synchronized (COVER_LOCK) {
 
+                coverCheckedAt = System.currentTimeMillis();
+
                 if (now.equals(coverClients)) {
                     return;
                 }
 
                 coverClients = now;
+                coverEvent("cover connection " + now);
             }
 
             Hub.note("Cover", "the head unit's cover connection: " + now);
         }, "cover-clients").start();
+    }
+
+    // A line in the cover connection's history, with the time
+    private void coverEvent(String what) {
+
+        String line = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.ROOT).format(new Date()) + "  " + what;
+
+        synchronized (COVER_LOCK) {
+
+            coverHistory.addLast(line);
+
+            while (coverHistory.size() > COVER_HISTORY_KEEP) {
+                coverHistory.removeFirst();
+            }
+        }
+    }
+
+    // Every half minute while a Bluetooth output is connected, the cover
+    // connection is looked at once, the helper not waited for. Main thread
+    private void watchCover() {
+
+        if (destroyed) {
+            return;
+        }
+
+        AudioManager am = getSystemService(AudioManager.class);
+        boolean bluetooth = false;
+
+        for (AudioDeviceInfo info : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+
+            if (isBluetoothOutput(info)) {
+                bluetooth = true;
+            }
+        }
+
+        if (bluetooth) {
+            noteCoverClients(0, 0);
+        }
+
+        main.postDelayed(this::watchCover, COVER_WATCH_MS);
+    }
+
+    // For the settings: the cover connection now, when it was last looked
+    // at and its history, newest first. Any thread
+    static String coverConnection() {
+
+        PlayerService s = instance;
+        JSONObject o = new JSONObject();
+
+        if (s == null) {
+            return o.toString();
+        }
+
+        try {
+
+            synchronized (COVER_LOCK) {
+
+                o.put("now", s.coverClients == null ? "" : s.coverClients);
+                o.put("checked", s.coverCheckedAt);
+
+                JSONArray lines = new JSONArray();
+                java.util.Iterator<String> it = s.coverHistory.descendingIterator();
+
+                while (it.hasNext()) {
+                    lines.put(it.next());
+                }
+
+                o.put("history", lines);
+            }
+        } catch (org.json.JSONException e) {
+            Hub.note("Cover", "the cover connection could not be told, " + e.getMessage());
+        }
+
+        return o.toString();
+    }
+
+    // The settings' Check now: looked at at once, logged even unchanged
+    static void checkCoverConnection() {
+
+        PlayerService s = instance;
+
+        if (s == null || s.destroyed) {
+            return;
+        }
+
+        synchronized (COVER_LOCK) {
+            s.coverClients = null;
+        }
+
+        s.noteCoverClients(0, 0);
     }
 
     // The Bluetooth output the music goes to is disconnected and connected
@@ -1506,6 +1622,7 @@ public class PlayerService extends Service implements Hub.Listener {
             // connection, also when Android does not tell of the device
             if (connected) {
 
+                s.coverEvent("Bluetooth connected again by Reconnect Bluetooth");
                 s.btConnectedAt = System.currentTimeMillis();
 
                 synchronized (COVER_LOCK) {
@@ -1637,6 +1754,7 @@ public class PlayerService extends Service implements Hub.Listener {
                 }
 
                 Hub.note("Bluetooth", "Bluetooth audio connected");
+                coverEvent("Bluetooth audio connected");
                 quietLoudWarning("Bluetooth connected", false);
 
                 btConnectedAt = System.currentTimeMillis();
@@ -1703,6 +1821,12 @@ public class PlayerService extends Service implements Hub.Listener {
                 }
 
                 Hub.note("Bluetooth", "Bluetooth audio disconnected");
+                coverEvent("Bluetooth audio disconnected");
+
+                // Read again when it is back, so that look is in the history
+                synchronized (COVER_LOCK) {
+                    coverClients = null;
+                }
 
                 for (AudioDeviceInfo info : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
 

@@ -4,6 +4,16 @@
 
 In development.
 
+- **Cover test and the car's cover connection under Now playing.** The
+  Send loading cover and Send real cover buttons are also under Now
+  playing, by the settings they try out. Below them, Car's cover
+  connection shows whether the head unit has the connection it fetches
+  covers over open, when that was looked at, and the changes with their
+  times, Bluetooth coming and going among them, newest first, with a
+  Check now button. While a Bluetooth output is connected the app looks
+  every 30 s, not only after a connection and after a cover sent again:
+  after an update with the car connected nothing looked at all.
+  (2.0.1.446)
 - **A new song's cover goes out with the song, from the phone's store.**
   From a review of the Bluetooth cover code:
   - A new song went to the media session at once without its cover,
