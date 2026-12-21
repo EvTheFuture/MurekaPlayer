@@ -663,6 +663,16 @@ final class Hotspot {
     // active or on. Not on the main thread, a connect waits for the device
     static String bluetooth(Context c, String what, String address) {
 
+        // Checked here too, where it becomes a command line for the shell:
+        // one of four actions, and a Bluetooth address or none
+        if (!"connect".equals(what) && !"disconnect".equals(what) && !"active".equals(what) && !"on".equals(what)) {
+            return "refused, not a Bluetooth action";
+        }
+
+        if (address != null && !address.isEmpty() && !address.matches("[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")) {
+            return "refused, not a Bluetooth address";
+        }
+
         int code = "connect".equals(what) ? HotspotHelper.CODE_BT_CONNECT
             : "disconnect".equals(what) ? HotspotHelper.CODE_BT_DISCONNECT
             : "active".equals(what) ? HotspotHelper.CODE_BT_ACTIVE : HotspotHelper.CODE_BT_ON;

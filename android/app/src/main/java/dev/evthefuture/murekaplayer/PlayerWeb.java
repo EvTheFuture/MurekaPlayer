@@ -1926,12 +1926,15 @@ final class PlayerWeb {
         }
     }
 
-    // Sites whose frames Mureka's page may show: Mureka itself, and the
-    // sign in, robot check and payment pages a site like it embeds
-    private static final String[] FRAME_SITES = {
-        "mureka.ai", "google.com", "gstatic.com", "recaptcha.net", "apple.com",
-        "stripe.com", "stripe.network", "paypal.com", "discord.com"
-    };
+    // Hosts whose frames Mureka's page may show, besides Mureka's own: the
+    // sign in, robot check and payment pages it embeds, by exact name. A
+    // frame gets the native bridge like the page, so not whole domains,
+    // which hold pages anyone can make, sites.google.com say. A frame kept
+    // out is said once in the debug log
+    private static final Set<String> FRAME_HOSTS = new HashSet<>(java.util.Arrays.asList(
+        "accounts.google.com", "www.google.com", "www.gstatic.com", "recaptcha.net", "www.recaptcha.net",
+        "appleid.apple.com", "js.stripe.com", "hooks.stripe.com", "m.stripe.network", "checkout.stripe.com",
+        "www.paypal.com", "discord.com"));
 
     // Whether a request loads a frame's page rather than a picture, a script
     // or data. Android tells by Sec-Fetch-Dest, else the page asks for HTML
@@ -1967,14 +1970,7 @@ final class PlayerWeb {
 
         String h = host.toLowerCase(Locale.ROOT);
 
-        for (String site : FRAME_SITES) {
-
-            if (h.equals(site) || h.endsWith("." + site)) {
-                return true;
-            }
-        }
-
-        return false;
+        return Mureka.isHost(h) || FRAME_HOSTS.contains(h);
     }
 
     // Each blocked site once in the debug log, so a part of Mureka that

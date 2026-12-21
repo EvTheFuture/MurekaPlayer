@@ -63,8 +63,6 @@ import android.os.PowerManager;
 import android.view.KeyEvent;
 
 import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -2460,7 +2458,9 @@ public class PlayerService extends Service implements Hub.Listener {
             if (Mureka.isUrl(url)) {
                 bmp = storedArt(url);
             } else {
-                bmp = PlayerWeb.hasNetwork() ? downloadArt(url) : null;
+
+                Hub.note("Cover", "not loaded, not on Mureka");
+                bmp = null;
             }
 
             final Bitmap done = bmp;
@@ -2482,43 +2482,6 @@ public class PlayerService extends Service implements Hub.Listener {
                 updateNotification();
             });
         });
-    }
-
-    // The cover from its web address, null when it could not be had
-    @SuppressWarnings("deprecation")
-    private Bitmap downloadArt(String url) {
-
-        try {
-
-            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-
-            c.setConnectTimeout(10000);
-            c.setReadTimeout(15000);
-
-            byte[] data;
-
-            try (InputStream in = c.getInputStream()) {
-                data = Io.readAll(in, MAX_ART_BYTES);
-            } finally {
-                c.disconnect();
-            }
-
-            Bitmap bmp = data == null ? null : decodeSmall(data, 512);
-
-            if (bmp == null) {
-                Hub.note("Cover", "downloaded but could not be read");
-            } else {
-                Hub.note("Cover", "loaded " + bmp.getWidth() + "x" + bmp.getHeight());
-            }
-
-            return fitArt(bmp);
-        } catch (Exception | OutOfMemoryError e) {
-
-            Hub.note("Cover", "could not load, " + e.getClass().getSimpleName()
-                + (e.getMessage() != null ? " " + e.getMessage() : ""));
-
-            return null;
-        }
     }
 
     // The cover kept on the phone, or the player's own copy of it, null

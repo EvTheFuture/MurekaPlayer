@@ -112,11 +112,30 @@ final class WebViewServer {
     // lists every browser is sent
     private static final int MAX_CLIENTS = 32;
 
-    // Commands only the app itself gives the player, never taken from a
-    // browser
-    private static final Set<String> APP_ONLY = new HashSet<>(java.util.Arrays.asList(
-        "appToast", "carGone", "netCheck", "network", "netQuiet", "quiet", "takeSound", "hotspotAuto",
-        "hotspotWaiting", "unplugCountdown", "unplugReason"));
+    // The commands a browser may give the player: those the web view page
+    // sends, nothing else. What only the app itself tells the player, or a
+    // command added later, cannot come in from the network by being left
+    // off a list. make check fails when the page sends one not listed here
+    // BEGIN WEB_COMMANDS
+    private static final Set<String> WEB_COMMANDS = new HashSet<>(java.util.Arrays.asList(
+        "addChoice", "browserVol", "bt", "cacheAll", "cameBack", "carAudio", "clearCache", "clearQueue",
+        "closeInfo", "coverStep", "createWatch", "feed", "followAnswer", "forceAnswer", "goneAnswer",
+        "hclick", "hcolor", "hotspotSwitch", "hset", "leaveThen", "like", "likeId", "lyricSeek",
+        "newAnswer", "next", "night", "pause", "play", "playId", "playLast", "playNext", "playNextRun",
+        "playNow", "playRun", "playSetAllFrom", "playSetFrom", "playWhenReady", "playlistAdd",
+        "playlistClose", "playlistCover", "playlistCreate", "playlistDelete", "playlistDrag",
+        "playlistOpenId", "playlistPlay", "playlistRemove", "playlistSave", "prev", "queueCut",
+        "queueJump", "queueMove", "queueRemove", "rate", "rateKey", "readPlaylists", "readPlays",
+        "reconnect", "refresh", "repeat", "rescan", "retryAnswer", "roomChoice", "seek", "seekBy",
+        "seenStubs", "setAskAnswer", "setAskResume", "setBadges", "setById", "setControls", "setSort",
+        "sets", "setsFold", "shuffle", "skipUnplug", "smart", "songAction", "soundLive", "soundPick",
+        "startHotspotHelper", "stats", "stop", "stopPlays", "stopWork", "syncBeep", "sysVolume",
+        "sysVolumeButtons", "sysVolumeFine", "sysVolumeNudge", "toPlaylist", "toastUndo", "together",
+        "togetherJoin", "togetherRename", "togetherRooms", "togetherSettings", "toggle", "trimFade",
+        "trimHold", "trimPreview", "trimPreviewStop", "trimResume", "trimSong", "unplayLast",
+        "unplayNext", "vocals", "volEdit", "volTrain", "webDebugLog", "webDebugOff", "webLostPhone",
+        "wifiConnect", "wireGuardSwitch"));
+    // END WEB_COMMANDS
 
     // Requests served at once. A browser holds two or three, the state it
     // waits for and a song or a cover, so this is plenty for several of
@@ -252,6 +271,10 @@ final class WebViewServer {
 
     private byte[] page;
 
+    // The page's content security policy, made with the page, null when
+    // the page has no single script to name by its hash
+    private String pageCsp;
+
     // Which interfaces are the phone's own Wi-Fi connection and which the
     // mobile network, looked up now and then rather than for every request
     private Set<String> wifiInterfaces = new HashSet<>();
@@ -278,6 +301,12 @@ final class WebViewServer {
     void start() {
 
         page = readAsset("webview.html");
+        pageCsp = pagePolicy(page);
+
+        if (page != null && pageCsp == null) {
+            Hub.note("Web view", "The page has no single script, sent without its content security policy");
+        }
+
         running = true;
 
         Thread accept = new Thread(this::acceptLoop, "car-server");
@@ -1049,8 +1078,6 @@ final class WebViewServer {
                 return;
             }
 
-            // The certificate for https: what is kept, and one brought in or
-            // taken away, which with a password set needs it too
             // Songs played as they are made, asked by opening an address, a
             // voice assistant in the car say: /play/next-new waits for the
             // next generation, /play/<feed id> for that one, /play/latest
@@ -1062,6 +1089,8 @@ final class WebViewServer {
                 return;
             }
 
+            // The certificate for https: what is kept, and one brought in or
+            // taken away, which with a password set needs it too
             if ("GET".equals(method) && "/tls".equals(path)) {
 
                 JSONObject info = TlsKeys.info(context, TLS_PORT);
@@ -1090,7 +1119,8 @@ final class WebViewServer {
             }
 
             if ("GET".equals(method) && ("/".equals(path) || "/index.html".equals(path))) {
-                send(out, 200, "text/html; charset=utf-8", page != null ? page : bytes("webview.html missing"));
+                send(out, 200, "text/html; charset=utf-8", page != null ? page : bytes("webview.html missing"),
+                    page != null ? pageCsp : null);
             } else if ("GET".equals(method) && "/ping".equals(path)) {
 
                 // This is the player, for a script finding the phone's
@@ -2240,9 +2270,11 @@ final class WebViewServer {
                 return;
             }
 
-            // What only the app itself tells the player
-            if (APP_ONLY.contains(cmd)) {
+            // Only what the web view page sends
+            if (!WEB_COMMANDS.contains(cmd)) {
 
+                Hub.note("Command", "From a web view: " + (cmd.length() > 40 ? cmd.substring(0, 40) : cmd)
+                    + " refused, not a command the web view gives");
                 send(out, 403, "application/json", bytes("{\"ok\":false}"));
                 return;
             }
@@ -2745,16 +2777,63 @@ final class WebViewServer {
         out.flush();
     }
 
+    // The policy for the web view page. Its one script is named by its
+    // hash, so a script brought in some other way, by a song title shown
+    // wrongly say, does not run. Styles stay inline, since the page makes
+    // its own. Covers, songs and the check of the network may come from
+    // Mureka's hosts over https, anything else only from the player itself.
+    // Null when the page has not exactly one script
+    static String pagePolicy(byte[] html) {
+
+        if (html == null) {
+            return null;
+        }
+
+        String text = new String(html, StandardCharsets.UTF_8);
+        int open = text.indexOf("<script>");
+        int close = text.indexOf("</script>");
+
+        if (open < 0 || close < open || text.indexOf("<script", open + 1) >= 0
+            || text.indexOf("</script>", close + 1) >= 0) {
+            return null;
+        }
+
+        String hash;
+
+        try {
+
+            byte[] script = text.substring(open + "<script>".length(), close).getBytes(StandardCharsets.UTF_8);
+
+            hash = java.util.Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(script));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            return null;
+        }
+
+        String mureka = "https://*.mureka.ai";
+
+        return "default-src 'self'; script-src 'sha256-" + hash + "'; style-src 'self' 'unsafe-inline'; "
+            + "img-src 'self' data: blob: " + mureka + "; media-src 'self' data: blob: " + mureka + "; "
+            + "connect-src 'self' " + mureka + "; font-src 'self' data:; object-src 'none'; frame-src 'none'; "
+            + "worker-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+    }
+
     private static void send(OutputStream out, int code, String type, byte[] body) throws IOException {
+        send(out, code, type, body, null);
+    }
+
+    // With a content security policy of its own, else only that no other
+    // page may frame it
+    private static void send(OutputStream out, int code, String type, byte[] body, String csp) throws IOException {
 
         String reason = code == 200 ? "OK" : (code == 404 ? "Not Found" : "Error");
 
         String head = String.format(Locale.ROOT,
             "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
             + "Cache-Control: no-store\r\nX-Frame-Options: DENY\r\n"
-            + "Content-Security-Policy: frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\n"
+            + "Content-Security-Policy: %s\r\nX-Content-Type-Options: nosniff\r\n"
             + "Connection: close\r\n\r\n",
-            code, reason, headerValue(type, "application/octet-stream"), body.length);
+            code, reason, headerValue(type, "application/octet-stream"), body.length,
+            csp != null ? csp : "frame-ancestors 'none'");
 
         out.write(head.getBytes(StandardCharsets.US_ASCII));
         out.write(body);

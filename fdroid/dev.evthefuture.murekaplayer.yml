@@ -14,7 +14,7 @@ AutoName: Mureka Player
 
 RepoType: git
 Repo: https://github.com/EvTheFuture/MurekaPlayer.git
-Binaries: 
+Binaries:
   https://github.com/EvTheFuture/MurekaPlayer/releases/download/v%v/mureka-player-%v.apk
 
 Builds:

@@ -65,6 +65,9 @@ const (
     // Commands a room takes in a second at most
     maxCommandsPerSecond = 20
 
+    // How long a request body may take to arrive
+    bodyWait = 15 * time.Second
+
     // Rooms and listeners at most, so a mistake cannot eat the server
     maxRooms     = 64
     maxListeners = 32
@@ -89,6 +92,29 @@ const (
     // Rooms with chat kept at most, a room's chat outliving the room
     maxChats = 128
 )
+
+// A request body of at most max bytes and one more, so a larger one shows.
+// The server has no read timeout, which would end the event streams, so a
+// body that comes too slowly is cut off here instead of holding the
+// connection. One that failed keeps its deadline and closes the
+// connection, or the server would wait for the rest of it before answering
+func readBody(w http.ResponseWriter, req *http.Request, max int64) ([]byte, error) {
+
+    rc := http.NewResponseController(w)
+
+    _ = rc.SetReadDeadline(time.Now().Add(bodyWait))
+    body, err := io.ReadAll(io.LimitReader(req.Body, max+1))
+
+    if err != nil {
+
+        w.Header().Set("Connection", "close")
+        return body, err
+    }
+
+    _ = rc.SetReadDeadline(time.Time{})
+
+    return body, err
+}
 
 // A room name: lower case letters, digits and hyphens
 var roomName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
@@ -570,7 +596,7 @@ func (r *relay) post(w http.ResponseWriter, req *http.Request, name string) {
         return
     }
 
-    body, err := io.ReadAll(io.LimitReader(req.Body, maxState+1))
+    body, err := readBody(w, req, maxState)
 
     if err != nil || len(body) > maxState {
         fail(w, http.StatusRequestEntityTooLarge, "state too large")
@@ -669,7 +695,7 @@ func (r *relay) leave(w http.ResponseWriter, req *http.Request, name string) {
 // stream. Any JSON object, the relay only passes it on
 func (r *relay) command(w http.ResponseWriter, req *http.Request, name string) {
 
-    body, err := io.ReadAll(io.LimitReader(req.Body, maxCommand+1))
+    body, err := readBody(w, req, maxCommand)
 
     if err != nil || len(body) > maxCommand {
         fail(w, http.StatusRequestEntityTooLarge, "command too large")
@@ -728,7 +754,7 @@ func (r *relay) chat(w http.ResponseWriter, req *http.Request, name string) {
         return
     }
 
-    body, err := io.ReadAll(io.LimitReader(req.Body, maxChatBody+1))
+    body, err := readBody(w, req, maxChatBody)
 
     if err != nil || len(body) > maxChatBody {
         fail(w, http.StatusRequestEntityTooLarge, "message too large")
@@ -826,7 +852,7 @@ func (r *relay) chat(w http.ResponseWriter, req *http.Request, name string) {
 // event chatedit
 func (r *relay) chatEdit(w http.ResponseWriter, req *http.Request, name string) {
 
-    body, err := io.ReadAll(io.LimitReader(req.Body, maxChatBody+1))
+    body, err := readBody(w, req, maxChatBody)
 
     if err != nil || len(body) > maxChatBody {
         fail(w, http.StatusRequestEntityTooLarge, "message too large")

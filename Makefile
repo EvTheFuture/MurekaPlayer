@@ -174,6 +174,7 @@ manifest:
 check:
 	@node --check src/player.js && echo "player.js parses"
 	@./embed-webview.sh --check
+	@sh tools/check-web-commands.sh
 	@node --check src/content.js && echo "content.js parses"
 	@node --check src/background.js && echo "background.js parses"
 	@manifest=$$(sed -n 's/.*"version": "\([^"]*\)".*/\1/p' manifest.json | head -1); \

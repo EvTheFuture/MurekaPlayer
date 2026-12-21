@@ -4,6 +4,24 @@
 
 In development.
 
+- **Security pass for 2.1.** The open findings of the November review
+  are closed. Mureka's page in the app shows frames only from the exact
+  sign in, robot check and payment hosts it uses, not from whole domains
+  such as google.com, where anyone can make a page; a frame kept out is
+  in the debug log. The web view server takes only the commands the web
+  view page itself sends, an allow list in place of a list of what to
+  refuse, and make check fails when the page sends one not on it; the
+  key for scripts keeps every command mureka-cmd documents. The web view
+  page has a content security policy: its own script named by its hash,
+  covers, songs and the network check only from the player and Mureka's
+  hosts, so a script slipped into the page does not run. Bluetooth
+  commands for the helper are checked where they are built as well,
+  one of four actions and a Bluetooth address. The notification's cover
+  is loaded only from Mureka, every redirect checked. The Gradle wrapper
+  checks the Gradle it downloads against its published SHA-256. The
+  listening together relay cuts off a request body that has not arrived
+  within 15 seconds, so a stalled upload no longer holds a connection.
+  (2.0.1.454)
 - **The note that a change waits for Mureka fades.** "Liked, sent when
   online" and its likes were shown as a request waiting for Mureka's
   answer, which stays until the answer comes, and none comes for a
