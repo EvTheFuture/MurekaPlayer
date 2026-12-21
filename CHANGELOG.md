@@ -4,6 +4,19 @@
 
 In development.
 
+- **Likes, titles and remixing changed offline go to Mureka later.**
+  Offline, or when Mureka gives no answer, a like or unlike, a new title
+  and allowing or stopping remixes show at once and are kept on the
+  device, no question asked, and said so: "Liked, sent when online". A
+  later change of the same kind to the same song takes the place of the
+  earlier one, and one that brings the song back to what Mureka has, a
+  like and then an unlike say, sends nothing. Once Mureka answers again
+  they go out with the plays kept offline, one at a time, likes paced as
+  Mureka wants them, and a toast says how many went. One Mureka refuses
+  is put back as Mureka has it and said so; one without an answer waits
+  with the rest. A tap on the Offline badge also tells how many changes
+  wait. Publishing still asks, as it may need a new title and makes a
+  song public. (2.0.1.452)
 - **No automatic update checks for an F-Droid install.** When F-Droid
   installed the app, it updates the app itself, so Check for updates
   automatically starts off there, said under the switch on About. It

@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.451";
+    const VERSION = "2.0.1.452";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -14786,6 +14786,14 @@
         }
 
         publishHostSoon();
+
+        // Offline the new title is kept and sent once Mureka answers
+        if (offlineMode() && !forced) {
+
+            saveCache();
+            return keepChangeForLater("rename", song, clean, was, "Renamed");
+        }
+
         setStatus("Renaming: " + clean);
 
         let failed = null;
@@ -14856,6 +14864,13 @@
                     break;
                 }
 
+                // No answer at all: kept like one made offline, no question
+                if (!(e && e.answered) && !forced) {
+
+                    saveCache();
+                    return keepChangeForLater("rename", song, clean, was, "Renamed");
+                }
+
                 if (!await askRetry("Could not rename", "\"" + clean + "\" was not saved on Mureka. "
                     + failText(e) + " Try again, or cancel and keep the old title?", "rename:" + song.song_id)) {
                     break;
@@ -14917,6 +14932,13 @@
         noteChangedHere(song);
         publishHostSoon();
 
+        // Offline the setting is kept and sent once Mureka answers
+        if (offlineMode() && !forced) {
+
+            saveCache();
+            return keepChangeForLater("remix", song, allow, before !== 2, allow ? "Remixing allowed" : "Remixing turned off");
+        }
+
         let failed = null;
 
         for (;;) {
@@ -14958,6 +14980,13 @@
                 // A published song Mureka refuses is asked about on its own
                 if (e && e.refused && !forced && song.publish_state === 1) {
                     break;
+                }
+
+                // No answer at all: kept like one made offline, no question
+                if (!(e && e.answered) && !forced) {
+
+                    saveCache();
+                    return keepChangeForLater("remix", song, allow, before !== 2, allow ? "Remixing allowed" : "Remixing turned off");
                 }
 
                 if (!await askRetry("Could not change remixing", "Remixing for \"" + name + "\" was not "
@@ -15143,6 +15172,7 @@
         const e = new Error(json && json.msg ? String(json.msg).slice(0, 120) : "HTTP " + (res ? res.status : "?"));
 
         e.refused = !!(res && res.ok && json);
+        e.answered = !!res;
         e.code = json && typeof json.code === "number" ? json.code : null;
 
         return e;
@@ -30075,11 +30105,306 @@
         dbgLog("Mureka", "play report for " + id + " kept for later, " + list.length + " waiting");
     }
 
+    // Changes made while Mureka could not be reached, likes, titles and
+    // whether others may remix, kept on the device until it answers: the
+    // kind, the song, the new value, the value Mureka had, its title for
+    // the log and when. One per song and kind, the latest counts, and one
+    // that brings the song back to what Mureka had is no change at all
+    const PENDING_CHANGES_KEY = "mureka_pending_changes_v1";
+    const PENDING_CHANGES_MAX = 500;
+    let flushingChanges = false;
+
+    function loadPendingChanges() {
+
+        try {
+
+            const list = JSON.parse(localStorage.getItem(PENDING_CHANGES_KEY) || "[]");
+
+            return Array.isArray(list) ? list : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function savePendingChanges(list) {
+
+        try {
+
+            if (list.length === 0) {
+                localStorage.removeItem(PENDING_CHANGES_KEY);
+            } else {
+                localStorage.setItem(PENDING_CHANGES_KEY, JSON.stringify(list));
+            }
+        } catch (e) {
+            // Full storage, the changes are lost rather than the player
+        }
+    }
+
+    // A change kept for later. was: what Mureka has now, kept from the
+    // first change of this kind to the song while offline
+    function queueChange(kind, song, value, was) {
+
+        const id = String(song.song_id);
+        const list = loadPendingChanges();
+        const old = list.find(function (x) {
+            return x.kind === kind && String(x.id) === id;
+        });
+        const first = old ? old.was : was;
+        const rest = list.filter(function (x) {
+            return !(x.kind === kind && String(x.id) === id);
+        });
+        const name = (song.title || "").trim() || "Untitled";
+
+        // Back to what Mureka has: nothing to send
+        if (value === first) {
+
+            savePendingChanges(rest);
+            dbgLog("Mureka", kind + " of " + name + " back as Mureka has it, nothing to send");
+            return;
+        }
+
+        rest.push({ kind: kind, id: song.song_id, value: value, was: first, title: name, at: Date.now() });
+
+        while (rest.length > PENDING_CHANGES_MAX) {
+            rest.shift();
+        }
+
+        savePendingChanges(rest);
+        dbgLog("Mureka", kind + " of " + name + " kept for later, " + rest.length + " waiting");
+    }
+
+    // The words for a kept change, for the log and the toasts
+    function changeWords(item) {
+
+        if (item.kind === "like") {
+            return (item.value ? "the like of " : "the unlike of ") + "\"" + item.title + "\"";
+        }
+
+        if (item.kind === "rename") {
+            return "the new title \"" + item.value + "\"";
+        }
+
+        return (item.value ? "allowing remixes of " : "no remixes of ") + "\"" + item.title + "\"";
+    }
+
+    // A kept change sent. "sent" when Mureka took it, "refused" when it
+    // answered no, "none" without an answer
+    async function sendChange(item) {
+
+        let req = null;
+
+        if (item.kind === "like") {
+
+            req = ["/api/pgc/user/song/favorite", {
+                time: Date.now(),
+                song_id: item.id,
+                state: item.value ? 1 : 2,
+                playlist_id: 0,
+                home_module_id: 0
+            }];
+        } else if (item.kind === "rename") {
+
+            const song = hostFindSong(String(item.id));
+
+            req = ["/api/pgc/song/modify", {
+                time: Date.now(),
+                song_id: item.id,
+                title: item.value,
+                type: song && song.publish_state === 1 ? 1 : 2,
+                cover: song && song.cover ? song.cover : ""
+            }];
+        } else if (item.kind === "remix") {
+
+            req = ["/api/pgc/song/remix/allow", {
+                time: Date.now(),
+                song_id: item.id,
+                allow_remix: item.value ? 1 : 2
+            }];
+        } else {
+            return { how: "refused", why: "not a change the player knows" };
+        }
+
+        for (let tries = 0; ; tries++) {
+
+            let res = null;
+            let json = null;
+
+            try {
+
+                res = await murekaFetch(req[0], {
+                    method: "POST",
+                    credentials: "include",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(req[1])
+                });
+                json = await res.json().catch(function () {
+                    return null;
+                });
+            } catch (e) {
+                return { how: "none" };
+            }
+
+            // Likes too close together, waited on as a like tapped here is
+            if (item.kind === "like" && likeTooSoon(res, json) && tries < LIKE_BUSY_WAITS.length) {
+
+                await sleep(LIKE_BUSY_WAITS[tries]);
+                continue;
+            }
+
+            if (res.ok && json && json.code === 0) {
+                return { how: "sent", json: json };
+            }
+
+            return { how: "refused", why: refusedError(res, json).message };
+        }
+    }
+
+    // A kept change Mureka took, or refused: the song here made to agree
+    // with what Mureka now has
+    function changeSettled(item, result) {
+
+        const song = hostFindSong(String(item.id));
+        const took = result.how === "sent";
+
+        if (!song) {
+            return;
+        }
+
+        if (item.kind === "like") {
+
+            const liked = took && result.json && result.json.data && typeof result.json.data.state === "number"
+                ? result.json.data.state === 1
+                : (took ? item.value : item.was);
+
+            if (song.is_liked !== liked) {
+                shiftLikes(song, liked ? 1 : -1);
+            }
+
+            song.is_liked = liked;
+
+            if (song.shared === true) {
+                song.likedHere = liked;
+            }
+
+            if (liked !== item.was) {
+                shiftStoredLikes(song.song_id, liked ? 1 : -1);
+            }
+
+            likeShown();
+        } else if (item.kind === "rename" && !took) {
+
+            song.title = item.was;
+            songEdits += 1;
+
+            if (currentSong && currentSong.song_id === song.song_id) {
+                updatePlayerInfo(currentSong);
+            }
+        } else if (item.kind === "remix" && !took) {
+            song.allow_remix = item.was ? 1 : 2;
+        }
+
+        noteChangedHere(song);
+        saveCache();
+        renderList();
+        publishHostSoon();
+    }
+
+    // The kept changes go to Mureka, one at a time with a pause between,
+    // read again before each so one kept meanwhile is not lost. Stops when
+    // the connection goes again, the rest wait. One tab at a time
+    async function flushChanges() {
+
+        if (flushingChanges || offlineMode() || loadPendingChanges().length === 0) {
+            return;
+        }
+
+        flushingChanges = true;
+
+        try {
+
+            if (navigator.locks && typeof navigator.locks.request === "function") {
+
+                await navigator.locks.request(PENDING_CHANGES_KEY, { ifAvailable: true }, function (lock) {
+                    return lock ? sendPendingChanges() : null;
+                });
+            } else {
+                await sendPendingChanges();
+            }
+        } finally {
+            flushingChanges = false;
+        }
+    }
+
+    async function sendPendingChanges() {
+
+        let sent = 0;
+        let refused = 0;
+
+        dbgLog("Mureka", "sending " + loadPendingChanges().length + " changes kept while offline");
+
+        while (!offlineMode()) {
+
+            const item = loadPendingChanges()[0];
+
+            if (!item) {
+                break;
+            }
+
+            const result = await sendChange(item);
+
+            if (result.how === "none") {
+
+                dbgLog("Mureka", changeWords(item) + " got no answer, the kept changes wait");
+                break;
+            }
+
+            // Taken off by its song, kind and time: a newer change to the
+            // same song kept meanwhile stays
+            savePendingChanges(loadPendingChanges().filter(function (x) {
+                return !(x.kind === item.kind && String(x.id) === String(item.id) && x.at === item.at);
+            }));
+
+            if (result.how === "sent") {
+
+                sent += 1;
+                dbgLog("Mureka", changeWords(item) + " sent");
+            } else {
+
+                refused += 1;
+                dbgLog("Mureka", changeWords(item) + " refused, " + result.why + ", put back as Mureka has it");
+                showToast("Mureka refused " + changeWords(item) + ", put back", false);
+            }
+
+            changeSettled(item, result);
+            await sleep(item.kind === "like" ? LIKE_GAP_MS + 500 : 1500);
+        }
+
+        if (sent > 0) {
+
+            setStatus(sent + (sent === 1 ? " change" : " changes") + " made offline sent to Mureka");
+            showToast(sent + (sent === 1 ? " change" : " changes") + " sent to Mureka" + (refused > 0 ? ", " + refused + " refused" : ""), refused > 0 ? false : "online");
+        }
+    }
+
+    // A change Mureka cannot take now, offline or without an answer: kept,
+    // and said so. True when it was kept
+    function keepChangeForLater(kind, song, value, was, said) {
+
+        queueChange(kind, song, value, was);
+        setStatus(said + ", sent to Mureka once it answers");
+        showToast(said + ", sent when online", "wait");
+
+        return true;
+    }
+
     // The plays made offline go to Mureka, one at a time with a pause in
     // between. Stops when the connection goes again, the rest wait. One
     // tab sends them at a time, where the browser can tell, so two tabs
-    // with the player do not send the same plays twice
+    // with the player do not send the same plays twice. The changes kept
+    // offline go along
     async function flushReports() {
+
+        flushChanges();
 
         if (flushingReports || offlineMode() || loadPendingReports().length === 0) {
             return;
@@ -46603,7 +46928,11 @@
                 // An app without it stays on the offline page
             }
         } else if (offlineMode()) {
-            showToast("No internet, only songs stored on this device play", false);
+
+            const waiting = loadPendingChanges().length;
+
+            showToast("No internet, only songs stored on this device play"
+                + (waiting > 0 ? ", " + waiting + (waiting === 1 ? " change waits" : " changes wait") + " for Mureka" : ""), false);
         } else {
             showToast("Connected to the internet", "online");
         }
@@ -58086,6 +58415,14 @@
         shiftLikes(song, makeLiked ? 1 : -1);
         likeShown();
 
+        // Offline the like is kept and sent once Mureka answers
+        if (offlineMode()) {
+
+            saveCache();
+            keepChangeForLater("like", song, makeLiked, wasLiked, makeLiked ? "Liked" : "Like removed");
+            return;
+        }
+
         let busyTries = 0;
 
         // This like's turn, kept through the waits after a "too frequently"
@@ -58189,6 +58526,14 @@
 
                     turn();
                     turn = null;
+                }
+
+                // No answer at all: kept like one made offline, no question
+                if (!(e && e.answered)) {
+
+                    saveCache();
+                    keepChangeForLater("like", song, makeLiked, wasLiked, makeLiked ? "Liked" : "Like removed");
+                    return;
                 }
 
                 if (await askRetry(makeLiked ? "Could not like" : "Could not remove the like",
