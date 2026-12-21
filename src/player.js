@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.452";
+    const VERSION = "2.0.1.453";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -30392,7 +30392,9 @@
 
         queueChange(kind, song, value, was);
         setStatus(said + ", sent to Mureka once it answers");
-        showToast(said + ", sent when online", "wait");
+
+        // Done here, so it fades after a moment: nothing answers it later
+        showToast(said + ", sent when online", true);
 
         return true;
     }

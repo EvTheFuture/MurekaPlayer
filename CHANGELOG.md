@@ -4,6 +4,11 @@
 
 In development.
 
+- **The note that a change waits for Mureka fades.** "Liked, sent when
+  online" and its likes were shown as a request waiting for Mureka's
+  answer, which stays until the answer comes, and none comes for a
+  change kept for later. They now fade after a few seconds like any
+  done note. (2.0.1.453)
 - **Likes, titles and remixing changed offline go to Mureka later.**
   Offline, or when Mureka gives no answer, a like or unlike, a new title
   and allowing or stopping remixes show at once and are kept on the
