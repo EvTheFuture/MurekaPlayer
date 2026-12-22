@@ -95,7 +95,7 @@ Loads the released version. The browser checks it against its hash, so it
 runs exactly the released code. A new release comes with a new one-liner here.
 
 ```
-javascript:(function(){if(window.__murekaPlayerToggle){window.__murekaPlayerToggle();return}var s=document.createElement("script");s.src="https://cdn.jsdelivr.net/gh/EvTheFuture/MurekaPlayer@latest/src/player.js";document.body.appendChild(s)})();
+javascript:(function(){if(window.__murekaPlayerToggle){window.__murekaPlayerToggle();return}var s=document.createElement("script");s.src="https://cdn.jsdelivr.net/gh/EvTheFuture/MurekaPlayer@v2.1.0/src/player.js";s.integrity="sha384-KPIH1CSzqkGs0gP4Mhj50ecilNt0j2VFL6QjczglyLsi5L9nTbA+Ij02AQS8RsdX";s.crossOrigin="anonymous";document.body.appendChild(s)})();
 ```
 
 ### Newest in-development version

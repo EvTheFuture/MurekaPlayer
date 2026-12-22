@@ -41,8 +41,8 @@
     // to the repository or to jsDelivr cannot change what runs here
     const script = document.createElement("script");
 
-    script.src = "https://cdn.jsdelivr.net/gh/EvTheFuture/MurekaPlayer@TAG/src/player.js";
-    script.integrity = "HASH";
+    script.src = "https://cdn.jsdelivr.net/gh/EvTheFuture/MurekaPlayer@v2.1.0/src/player.js";
+    script.integrity = "sha384-KPIH1CSzqkGs0gP4Mhj50ecilNt0j2VFL6QjczglyLsi5L9nTbA+Ij02AQS8RsdX";
     script.crossOrigin = "anonymous";
 
     document.body.appendChild(script);
