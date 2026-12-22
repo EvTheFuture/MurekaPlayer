@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.454";
+    const VERSION = "2.0.1.455";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -15346,6 +15346,13 @@
     let fxComp = null;
     let fxOut = null;
 
+    // The more volume steps' share of the level, last in the chain: put on
+    // the song itself it went into the compressor, which took most of each
+    // change between two of the phone's steps away, and the step after it
+    // was heard as a jump. The training has the compressor off, so it was
+    // right there and wrong as the music played
+    let fxShare = null;
+
     // The Bluetooth device connected now that the profiles go by, read from
     // the app every few seconds while sound profiles are on
     let btNow = null;
@@ -22589,6 +22596,8 @@
                 }
 
                 fxBands[fxBands.length - 1].connect(fxComp);
+                fxShare = fxCtx.createGain();
+                fxShare.gain.value = musicHushed() ? 1 : fineGain;
 
                 // The bass cut first, open all the way down while off
                 fxCut = fxCtx.createBiquadFilter();
@@ -22597,6 +22606,7 @@
                 fxCut.Q.value = 0.7;
                 fxCut.connect(fxBands[0]);
                 fxComp.connect(fxOut);
+                fxOut.connect(fxShare);
 
                 // The crackle meter last, passing the sound on unchanged, so
                 // the log tells whether a crackle is in what this engine
@@ -22609,22 +22619,32 @@
                         crackleNode = fxCtx.createAnalyser();
                         crackleNode.fftSize = 32768;
                         crackleBuf = new Float32Array(crackleNode.fftSize);
-                        fxOut.connect(crackleNode);
+                        fxShare.connect(crackleNode);
                         crackleNode.connect(fxCtx.destination);
                         setInterval(crackleLook, 1000);
                     } catch (e) {
 
                         crackleNode = null;
                         crackleBuf = null;
-                        fxOut.connect(fxCtx.destination);
+                        fxShare.connect(fxCtx.destination);
                     }
                 } else {
-                    fxOut.connect(fxCtx.destination);
+                    fxShare.connect(fxCtx.destination);
                 }
             }
 
+            // The share moves from the song to the end of the chain, the
+            // fade the song is at stays on it
+            const level = fadeLevel();
+
             fxCtx.createMediaElementSource(audio).connect(fxCut);
             fxEl = audio;
+
+            if (!iosGain && !musicHushed()) {
+                audio.volume = Math.max(0, Math.min(1, level));
+            }
+
+            shareToEngine();
             dbgLog("Sound", "the song goes through the sound profile, " + fxCtx.sampleRate + " Hz, the engine "
                 + fxCtx.state + (typeof fxCtx.baseLatency === "number" ? ", base " + Math.round(fxCtx.baseLatency * 1000) + " ms" : "")
                 + (typeof fxCtx.outputLatency === "number" ? ", out " + Math.round(fxCtx.outputLatency * 1000) + " ms" : "")
@@ -26880,8 +26900,35 @@
     let fineGain = 1;
 
 
+    // What the song itself is turned down by: nothing once the share is
+    // at the end of the sound profile's chain
     function volScale() {
-        return musicHushed() ? 1 : fineGain;
+        return musicHushed() || shareInEngine() ? 1 : fineGain;
+    }
+
+    function shareInEngine() {
+        return !!(fxShare && audio && fxEl === audio);
+    }
+
+    // The share at the end of the chain: the whole sound while the music
+    // is hushed, as the song itself had it
+    function shareToEngine() {
+
+        if (!fxShare) {
+            return;
+        }
+
+        const g = musicHushed() ? 1 : fineGain;
+        const param = fxShare.gain;
+
+        param.cancelScheduledValues(fxCtx.currentTime);
+
+        // Over a few ms while the engine runs, a jump in the gain clicks
+        if (fxCtx.state === "running") {
+            param.setTargetAtTime(g, fxCtx.currentTime, 0.005);
+        } else {
+            param.value = g;
+        }
     }
 
     // A new level from the app, the sound moved to it at once unless a fade
@@ -26905,6 +26952,12 @@
         const level = audio ? fadeLevel() : 1;
 
         fineGain = v;
+
+        if (shareInEngine()) {
+
+            shareToEngine();
+            return;
+        }
 
         if (audio && !iosGain && !musicHushed()) {
             audio.volume = Math.max(0, Math.min(1, level * volScale()));
@@ -44995,10 +45048,14 @@
         // Where the song comes into the sound profile, so the beep goes the
         // same way out, through the same engines and their delays. As loud
         // as the music would be: the player's own share of the more volume
-        // steps is put on the song itself, before here, so the beep takes
-        // it too, or the volume asked for would not be heard in the beeps
-        beepTone(ctx, ctx.currentTime + (next - pos) / (audio.playbackRate || 1), hostBeepHz, 0.5 * fineGain,
-            ctx === fxCtx && fxCut ? fxCut : ctx.destination);
+        // steps is taken by the beep too, or the volume asked for would not
+        // be heard in the beeps. At the end of the chain it is put on the
+        // beep there, unless the music is hushed and the share left whole
+        const intoEngine = ctx === fxCtx && fxCut;
+        const shared = intoEngine && shareInEngine() && !musicHushed();
+
+        beepTone(ctx, ctx.currentTime + (next - pos) / (audio.playbackRate || 1), hostBeepHz, 0.5 * (shared ? 1 : fineGain),
+            intoEngine ? fxCut : ctx.destination);
     }
 
     // The next place of the pattern for measuring at or after a song's place
@@ -45111,6 +45168,7 @@
 
         audio.muted = false;
         audio.volume = musicHushed() ? CAR_SHADOW_VOLUME : volScale();
+        shareToEngine();
 
         // The gain of a fade on an iPhone back to whole
         if (iosGain) {

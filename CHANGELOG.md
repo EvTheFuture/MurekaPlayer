@@ -4,6 +4,21 @@
 
 In development.
 
+- **More volume steps even with a compressor in the sound profile.** The
+  player's own share of the level, what lies between two of Android's
+  steps, was put on the song before the sound profile, so a profile with
+  its compressor on (Night has Medium) took most of it away: of the
+  4.2 dB between two steps about 1 dB was heard with Medium, and the rest
+  came all at once with the next step. The training has the compressor
+  off, so the steps trained sounded right there and not as the music
+  played. The share is now the last thing in the sound engine, after the
+  compressor, and every press is the same size again.
+- **No burst of full volume as the training ends.** Ending the volume
+  training put the player's own sound back first and the step after it,
+  so the high step trained played at the level asked for until it came
+  down. Now a lower step goes in first, with the sound still as quiet as
+  the training had it, and the player's sound comes back a moment later.
+  (2.0.1.455)
 - **Security pass for 2.1.** The open findings of the November review
   are closed. Mureka's page in the app shows frames only from the exact
   sign in, robot check and payment hosts it uses, not from whole domains

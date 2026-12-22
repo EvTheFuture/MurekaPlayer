@@ -214,6 +214,23 @@ final class SysVolume {
         }
     };
 
+    // The share put back once the training's step has gone down, see
+    // stopTrain
+    private static final Runnable TRAIN_LEAVE = new Runnable() {
+        @Override
+        public void run() {
+
+            if (!training) {
+                applyFine();
+            }
+        }
+    };
+
+    // How long after the step the share comes back as the training ends,
+    // on top of the speaker's own delay: a moment too quiet is not heard
+    // as wrong, the share back before the step was a burst
+    private static final long TRAIN_LEAVE_MS = 300;
+
     // The highest volume in percent a Bluetooth speaker may start at, set
     // for each speaker by its address in the player's sound profiles. As
     // it connects a volume above it is lowered to it, one below is left
@@ -1332,6 +1349,7 @@ final class SysVolume {
             if (!training) {
 
                 MAIN.removeCallbacks(STEP_LATER);
+                MAIN.removeCallbacks(TRAIN_LEAVE);
                 stepWaiting = -1;
                 trainBefore = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
                 trainKey = outputKey();
@@ -1449,7 +1467,32 @@ final class SysVolume {
 
             if (fineOn && max > 0) {
 
-                // Put back from wherever the training left it
+                refreshOutput();
+
+                int now = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+                int type = outputType();
+                int step = (int) finePlan(finePct, max, type, hasCurve(type, max))[0];
+
+                // Down from the training's step, a high one with the share
+                // far down: the step first, the share kept as quiet as the
+                // training had it, and the share back once the step is
+                // heard. The share first, as any other change down has it,
+                // played the high step at the level asked for until the
+                // step came, a burst at full volume
+                if (step >= 0 && step < now) {
+
+                    MAIN.removeCallbacks(STEP_LATER);
+                    fineStep = step;
+                    stepWaiting = step;
+                    takeWaitingStep();
+                    MAIN.postDelayed(TRAIN_LEAVE, Math.max(0, stepDelay) + TRAIN_LEAVE_MS);
+                    Hub.note("Volume", "training off: step " + step + " from " + now + " at once, the player's own sound after "
+                        + (Math.max(0, stepDelay) + TRAIN_LEAVE_MS) + " ms");
+                    return;
+                }
+
+                // Up or the same, the share goes first anyway: put back from
+                // wherever the training left it
                 fineStep = -1;
                 applyFine();
                 return;
