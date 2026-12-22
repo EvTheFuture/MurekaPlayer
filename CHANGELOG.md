@@ -4,6 +4,12 @@
 
 In development.
 
+- **Android Auto: more lists, its own second line, lyrics and night mode.**
+  The Queue tab became Browse: Queue, Newest, Top rated, Genres and Moods,
+  and a genre or a mood can be asked for by voice. The line under the title
+  has its own text under Now playing in the settings, the genre at first,
+  or the lyrics line by line, off by default. Night mode is a button beside
+  the playing song while sound profiles are on. (2.1.0.4)
 - **Android Auto: queue and repeat beside the playing song.** The queue
   opens from its own button with the playing song marked, and picking a song
   jumps to it. Repeat steps through all, one and off. The screen no longer

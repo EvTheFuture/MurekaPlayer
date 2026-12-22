@@ -50,7 +50,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 // What Android Auto connects to: the lists it shows, songs, playlists, the
-// liked songs and the queue, and the media session it plays and pauses
+// liked songs and more to browse, the queue and genres among them, and the media session it plays and pauses
 // with, which is PlayerService's own. Android Auto draws the screen itself.
 //
 // Only Android Auto and Google's assistant are answered. Android's Bluetooth
@@ -66,10 +66,10 @@ public class AutoService extends MediaBrowserService implements Hub.Listener {
 
     // The tabs, the most a car shows, in order: the list's name, what it is
     // called and its icon
-    private static final String[] TABS = { "songs", "playlists", "liked", "queue" };
-    private static final String[] TAB_NAMES = { "Songs", "Playlists", "Liked", "Queue" };
+    private static final String[] TABS = { "songs", "playlists", "liked", "more" };
+    private static final String[] TAB_NAMES = { "Songs", "Playlists", "Liked", "Browse" };
     private static final int[] TAB_ICONS = {
-        R.drawable.ic_note, R.drawable.ic_auto_playlists, R.drawable.ic_auto_heart, R.drawable.ic_auto_queue
+        R.drawable.ic_note, R.drawable.ic_auto_playlists, R.drawable.ic_auto_heart, R.drawable.ic_auto_browse
     };
 
     // Android Auto's own names for how a list is drawn, as the

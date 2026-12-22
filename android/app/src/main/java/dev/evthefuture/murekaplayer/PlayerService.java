@@ -446,6 +446,8 @@ public class PlayerService extends Service implements Hub.Listener {
                     Hub.command("shuffle", null);
                 } else if (AUTO_REPEAT.equals(action)) {
                     Hub.command("repeat", null);
+                } else if (AUTO_NIGHT.equals(action)) {
+                    Hub.command("nightNow", null);
                 }
             }
 
@@ -1145,6 +1147,7 @@ public class PlayerService extends Service implements Hub.Listener {
     private static final String AUTO_LIKE = "like";
     private static final String AUTO_SHUFFLE = "shuffle";
     private static final String AUTO_REPEAT = "repeat";
+    private static final String AUTO_NIGHT = "night";
 
     // How long a word about something that did not work is shown in the car
     private static final long AUTO_SAY_MS = 6000;
@@ -1158,6 +1161,8 @@ public class PlayerService extends Service implements Hub.Listener {
     private boolean liked = false;
     private boolean shuffled = false;
     private String repeats = "none";
+    private boolean nightOffered = false;
+    private boolean night = false;
     private boolean signedOut = false;
 
     // The queue handed to the car, what the player's went by then, and what
@@ -1170,6 +1175,21 @@ public class PlayerService extends Service implements Hub.Listener {
     private String autoQueueNow = "";
     private long autoQueueAt = 0;
     private boolean autoQueueGoing = false;
+
+    // The car's own second line, and the sung line in its place when that
+    // is on: the song's lines, what they went by then and now, and how much
+    // later than the player's clock the song is heard. A line comes up this
+    // much before it is sung, to be there in time
+    private static final long AUTO_LINE_EARLY_MS = 300;
+    private final Runnable autoLineTick = this::showLine;
+    private String autoSub = "";
+    private boolean autoLyricsOn = false;
+    private AutoLyrics autoLyrics = null;
+    private String autoLyricsKey = "";
+    private String autoLyricsNow = "";
+    private boolean autoLyricsGoing = false;
+    private long autoHeardMs = 0;
+    private String autoLine = "";
 
     // A car's screen came or went, see AutoCar. Main thread
     static void autoChanged(boolean connected) {
@@ -1199,8 +1219,100 @@ public class PlayerService extends Service implements Hub.Listener {
         }
 
         s.applyVolumeKeys();
+        s.updateMetadata();
         s.sendPlaybackState(s.positionNow());
         s.followQueue();
+        s.followLyrics();
+    }
+
+    // The song's timed lines read when they are wanted and changed, then
+    // the sung one shown. Main thread
+    private void followLyrics() {
+
+        if (destroyed) {
+            return;
+        }
+
+        if (!AutoCar.connected() || !autoLyricsOn) {
+
+            autoLyrics = null;
+            autoLyricsKey = "";
+            showLine();
+            return;
+        }
+
+        if (!autoLyricsGoing && Hub.running() && !title.isEmpty() && !autoLyricsNow.equals(autoLyricsKey)) {
+
+            autoLyricsGoing = true;
+            autoLyricsKey = autoLyricsNow;
+            autoQueueWork.execute(() -> {
+
+                final JSONObject got = AutoLists.lines();
+
+                main.post(() -> {
+
+                    autoLyricsGoing = false;
+
+                    if (destroyed) {
+                        return;
+                    }
+
+                    // Read again with the next state when the song changed
+                    // meanwhile or no answer came
+                    if (got == null || !got.optString("id", "").equals(songId)) {
+
+                        autoLyricsKey = "";
+                        return;
+                    }
+
+                    autoLyrics = new AutoLyrics(got);
+                    showLine();
+                });
+            });
+        }
+
+        showLine();
+    }
+
+    // The line sung now put on the car's screen, and the next one waited for
+    private void showLine() {
+
+        main.removeCallbacks(autoLineTick);
+
+        if (destroyed) {
+            return;
+        }
+
+        String line = "";
+
+        if (autoLyrics != null && autoLyricsOn && AutoCar.connected() && autoLyrics.song.equals(songId)) {
+
+            long at = positionNow() - autoHeardMs + AUTO_LINE_EARLY_MS;
+            long next = autoLyrics.nextAfter(at);
+
+            line = autoLyrics.at(at);
+
+            if (playing && next >= 0) {
+                main.postDelayed(autoLineTick, Math.max(20, next - at));
+            }
+        }
+
+        if (line.equals(autoLine)) {
+            return;
+        }
+
+        autoLine = line;
+
+        // Only the text of what is out already. A song still waiting for its
+        // cover takes the line along when it goes out
+        if (!artSwapping && metaKey.equals(metaKeyNow())) {
+            session.setMetadata(metadataOf(art, false));
+        }
+    }
+
+    // The second line without the lyrics, the car's own while it is there
+    private String secondLine() {
+        return AutoCar.connected() && !autoSub.isEmpty() ? autoSub : subtitle;
     }
 
     // The queue from the playing song on, for the button beside it on the
@@ -1394,6 +1506,12 @@ public class PlayerService extends Service implements Hub.Listener {
             b.addCustomAction(new PlaybackState.CustomAction.Builder(AUTO_REPEAT,
                 one ? "Repeat one" : (all ? "Repeat all" : "Repeat off"),
                 one ? R.drawable.ic_auto_repeat_one : (all ? R.drawable.ic_auto_repeat : R.drawable.ic_auto_repeat_off)).build());
+
+            if (nightOffered) {
+                b.addCustomAction(new PlaybackState.CustomAction.Builder(AUTO_NIGHT, night ? "Night mode off" : "Night mode",
+                    night ? R.drawable.ic_auto_night : R.drawable.ic_auto_night_off).build());
+            }
+
             b.setActiveQueueItemId(autoQueueItem());
         }
 
@@ -1424,6 +1542,12 @@ public class PlayerService extends Service implements Hub.Listener {
         liked = s.optBoolean("liked", false);
         shuffled = s.optBoolean("shuffle", false);
         repeats = s.optString("repeat", "none");
+        autoSub = s.optString("autoSub", "");
+        autoLyricsOn = s.optBoolean("autoLyrics", false);
+        autoLyricsNow = s.optString("partsKey", "");
+        autoHeardMs = s.optLong("heardMs", 0);
+        nightOffered = s.optBoolean("autoNight", false);
+        night = s.optBoolean("nightOn", false);
         autoQueueNow = s.optString("queueSig", "");
         signedOut = "no".equals(s.optString("signedIn", "unknown"));
         artOnResume = s.optBoolean("artOnResume", false);
@@ -1433,6 +1557,15 @@ public class PlayerService extends Service implements Hub.Listener {
         String songBefore = songId;
 
         songId = s.optString("id", "");
+
+        // The song before's lyrics are not to go out with this one
+        if (!songId.equals(songBefore)) {
+
+            autoLyrics = null;
+            autoLyricsKey = "";
+            autoLine = "";
+        }
+
         pauseOnDisconnect = s.optBoolean("pauseOnDisconnect", false);
         playOnConnect = s.optString("playOnConnect", "never");
 
@@ -1514,6 +1647,7 @@ public class PlayerService extends Service implements Hub.Listener {
         // then that it plays, from its start
         sendPlaybackState(positionMs);
         followQueue();
+        followLyrics();
 
         // A sound stopping right after this app's own play or pause is
         // most likely its own, so no buttons are taken back for it
@@ -1625,7 +1759,7 @@ public class PlayerService extends Service implements Hub.Listener {
     // What the song sent last was, to tell a change from the same again
     private String metaKeyNow() {
 
-        return songId + "|" + artUrl + "|" + title + "|" + subtitle + "|" + durationMs + "|" + (art != null);
+        return songId + "|" + artUrl + "|" + title + "|" + secondLine() + "|" + durationMs + "|" + (art != null);
     }
 
     // Hand the song to the media session with the given picture as its
@@ -1640,14 +1774,28 @@ public class PlayerService extends Service implements Hub.Listener {
             return;
         }
 
+        session.setMetadata(metadataOf(picture, asOther));
+
+        // Android's own player, in the notification shade and on the lock
+        // screen, reads the song and its cover only when the notification
+        // is posted, not when the session gets another one. So it is posted
+        // again for each song sent, or a loading cover that was out when
+        // the notification was last posted stays there after the real one
+        metaSent++;
+        updateNotification();
+    }
+
+    private MediaMetadata metadataOf(Bitmap picture, boolean asOther) {
+
+        String second = autoLine.isEmpty() ? secondLine() : autoLine;
         boolean withId = !"art".equals(coverResend) && !songId.isEmpty();
         String shown = asOther && "title".equals(coverResend) ? title + " " : title;
 
         MediaMetadata.Builder b = new MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, shown)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, subtitle)
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, second)
             .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, shown)
-            .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, subtitle)
+            .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, second)
             .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs);
 
         if (withId) {
@@ -1658,15 +1806,7 @@ public class PlayerService extends Service implements Hub.Listener {
             b.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, picture);
         }
 
-        session.setMetadata(b.build());
-
-        // Android's own player, in the notification shade and on the lock
-        // screen, reads the song and its cover only when the notification
-        // is posted, not when the session gets another one. So it is posted
-        // again for each song sent, or a loading cover that was out when
-        // the notification was last posted stays there after the real one
-        metaSent++;
-        updateNotification();
+        return b.build();
     }
 
     // Send the song again even though nothing about it changed. A head unit

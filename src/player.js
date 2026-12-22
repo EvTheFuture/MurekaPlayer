@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.3";
+    const VERSION = "2.1.0.4";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -5002,6 +5002,11 @@
             webLyricShift: WEB_LYRIC_SHIFT,
             metaTitle: "${title}",
             metaSubtitle: "${genre}",
+
+            // Android Auto's own second line, empty for the one above, and
+            // whether the sung line takes its place
+            autoSubtitle: "${genre}",
+            autoLyrics: false,
             debugOverlay: false,
             webDebugOverlay: false,
             debugLog: false,
@@ -5328,6 +5333,10 @@
                     metaSubtitle: typeof parsed.metaSubtitle === "string"
                         ? parsed.metaSubtitle
                         : "${genre}",
+                    autoSubtitle: typeof parsed.autoSubtitle === "string"
+                        ? parsed.autoSubtitle
+                        : "${genre}",
+                    autoLyrics: parsed.autoLyrics === true,
                     debugOverlay: parsed.debugOverlay === true || parsed.debugLine === true,
                     webDebugOverlay: parsed.webDebugOverlay === true,
                     debugLog: parsed.debugLog === true,
@@ -45400,6 +45409,12 @@
             id: song ? String(song.song_id) : "",
             title: song ? (song.title || "Untitled") : "",
             subtitle: song ? formatMeta(settings.metaSubtitle, song) : "",
+
+            // For Android Auto: its second line, whether the lyrics go
+            // there, and whether night mode is a button
+            autoSub: song ? formatMeta(settings.autoSubtitle, song) : "",
+            autoLyrics: settings.autoLyrics === true,
+            autoNight: soundOffered() && sound().on === true,
             cover: song ? coverUrl(song) : "",
 
             // The song's moving cover, played over the cover where it is shown
@@ -52778,6 +52793,11 @@
             }
         } else if (cmd === "night") {
             setNight(typeof arg === "boolean" ? arg : undefined);
+        } else if (cmd === "nightNow") {
+
+            // From Android Auto, where a question about the volume has
+            // nowhere to be shown
+            setNight(undefined, true);
         } else if (cmd === "reconnect") {
             reconnectBluetoothNow("the web view");
         } else if (cmd === "updateState") {
@@ -62280,6 +62300,23 @@
         nowPage.appendChild(titleTplRow);
         nowPage.appendChild(subtitleTplRow);
         nowPage.appendChild(tplHint);
+
+        // What Android Auto shows under the title, only the app is there
+        if (isApkHost()) {
+
+            const autoSubRow = makeTextRow("Second line",
+                function () { return settings.autoSubtitle; },
+                function (v) { settings.autoSubtitle = v; publishHostSoon(); },
+                function (v) { return metaPreviewText(v || settings.metaSubtitle); });
+
+            const autoLyricsRow = makeBoolRow("Lyrics as the second line",
+                function () { return settings.autoLyrics === true; },
+                function (v) { settings.autoLyrics = v; publishHostSoon(); });
+
+            nowPage.appendChild(makeLabel("Android Auto"));
+            nowPage.appendChild(withHint(autoSubRow, "The line under the title on the Android Auto screen, and under each song in its lists. The same tags as above, short is easiest to read. Left empty it is the second line above."));
+            nowPage.appendChild(withHint(autoLyricsRow, "Shows the line being sung in place of the second line, which comes back in the breaks. Reading takes the eyes off the road, so it is best left to passengers."));
+        }
 
         // Lyrics everywhere: the cover, the web view and song information
         const semicolonRow = makeBoolRow("Remove ; from lyrics",
@@ -78154,6 +78191,9 @@
     // The most songs of a list, a car shows only so many anyway
     const AUTO_MAX = 300;
 
+    // The newest songs in their list, the rest are under Songs
+    const AUTO_NEWEST = 100;
+
     // How long the playlists may take to come from Mureka
     const AUTO_READ_MS = 8000;
 
@@ -78235,7 +78275,117 @@
             return autoPlaylistSongs(list.slice(3));
         }
 
+        // As they were made, drafts too, whatever the filters say
+        if (list === "newest") {
+
+            return cache.songs.filter(autoPlayable).sort(function (a, b) {
+                return (Number(b.generate_at) || 0) - (Number(a.generate_at) || 0);
+            }).slice(0, AUTO_NEWEST);
+        }
+
+        if (list === "rated") {
+
+            return cache.songs.filter(function (s) {
+                return getRating(s) > 0 && autoPlayable(s);
+            }).sort(function (a, b) {
+                return getRating(b) - getRating(a);
+            });
+        }
+
+        const tag = /^(genre|mood):(.+)$/.exec(list);
+
+        if (tag) {
+
+            const name = autoTagName(tag[2]);
+
+            return cache.songs.filter(function (s) {
+                return autoTagsOf(s, tag[1]).indexOf(name) >= 0 && autoPlayable(s);
+            });
+        }
+
         return [];
+    }
+
+    // A genre or a mood as it is in a list's name, where a / has a meaning
+    function autoTagName(text) {
+
+        try {
+            return decodeURIComponent(text);
+        } catch (e) {
+            return text;
+        }
+    }
+
+    function autoTagsOf(song, kind) {
+
+        const tags = kind === "genre" ? song.genres : song.moods;
+
+        return Array.isArray(tags) ? tags.map(function (t) {
+            return String(t || "").trim();
+        }) : [];
+    }
+
+    // The genres or the moods of the songs that can play, the most songs
+    // first: {name, count, song}, the song for its cover
+    function autoTags(kind) {
+
+        const found = new Map();
+
+        for (const s of cache.songs) {
+
+            if (!autoPlayable(s)) {
+                continue;
+            }
+
+            for (const name of new Set(autoTagsOf(s, kind))) {
+
+                if (!name) {
+                    continue;
+                }
+
+                const t = found.get(name) || { name: name, count: 0, song: s };
+
+                t.count += 1;
+                found.set(name, t);
+            }
+        }
+
+        return Array.from(found.values()).sort(function (a, b) {
+            return b.count - a.count || a.name.localeCompare(b.name);
+        });
+    }
+
+    function autoSongsWord(n) {
+        return n + (n === 1 ? " song" : " songs");
+    }
+
+    // The Browse tab: the lists with something in them
+    function autoMore() {
+
+        const out = [];
+        const add = function (id, title, songs) {
+
+            if (songs.length > 0) {
+                out.push({ id: id, title: title, sub: autoSongsWord(songs.length), cover: coverUrl(songs[0]), browse: true });
+            }
+        };
+        const held = heldQueue();
+
+        add("queue", "Queue", held.q.slice(Math.max(0, held.pos)).filter(autoPlayable));
+        add("newest", "Newest", autoListSongs("newest"));
+        add("rated", "Top rated", autoListSongs("rated"));
+
+        [["genre", "Genres", " genre"], ["mood", "Moods", " mood"]].forEach(function (k) {
+
+            const tags = autoTags(k[0]);
+
+            if (tags.length > 0) {
+                out.push({ id: k[0] + "s", title: k[1], sub: tags.length + k[2] + (tags.length === 1 ? "" : "s"),
+                    cover: coverUrl(tags[0].song), browse: true });
+            }
+        });
+
+        return out;
     }
 
     function autoItem(song, id) {
@@ -78243,7 +78393,7 @@
         return {
             id: id,
             title: (song.title || "").trim() || "Untitled",
-            sub: formatMeta(settings.metaSubtitle, song),
+            sub: formatMeta(settings.autoSubtitle || settings.metaSubtitle, song),
             cover: coverUrl(song)
         };
     }
@@ -78297,10 +78447,20 @@
                 return {
                     id: "pl:" + p.playlist_id,
                     title: p.name,
-                    sub: p.song_count + (p.song_count === 1 ? " song" : " songs"),
+                    sub: autoSongsWord(p.song_count),
                     cover: p.cover ? coverUrl({ cover: p.cover }) : "",
                     browse: true
                 };
+            });
+        } else if (list === "more") {
+            items = autoMore();
+        } else if (list === "genres" || list === "moods") {
+
+            const kind = list.slice(0, -1);
+
+            items = autoTags(kind).slice(0, AUTO_MAX).map(function (t) {
+                return { id: kind + ":" + encodeURIComponent(t.name), title: t.name, sub: autoSongsWord(t.count),
+                    cover: coverUrl(t.song), browse: true };
             });
         } else {
 
@@ -78469,6 +78629,21 @@
             }
         }
 
+        // No song or playlist of that name, a genre or a mood may have it
+        if (fits.length === 0) {
+
+            for (const kind of ["genre", "mood"]) {
+
+                const tag = autoTags(kind).find(function (t) {
+                    return autoFit(t.name, asked) >= 60;
+                });
+
+                if (tag) {
+                    return autoPlayId("shuffle/" + kind + ":" + encodeURIComponent(tag.name));
+                }
+            }
+        }
+
         if (fits.length === 0) {
             return { ok: false, said: "Nothing called " + String(query).trim().slice(0, 60) };
         }
@@ -78558,7 +78733,8 @@
     }
 
     // Asked by the app, answered through the bridge once done:
-    // {list} for a list, {play} with an item's id, {search} with words
+    // {list} for a list, {play} with an item's id, {search} with words,
+    // {lines} for the playing song's timed lyrics, each with its end
     function hostAuto(id, ask) {
 
         const a = ask && typeof ask === "object" ? ask : {};
@@ -78566,6 +78742,8 @@
 
         if (typeof a.list === "string") {
             work = autoList(a.list);
+        } else if (a.lines === true) {
+            work = Promise.resolve({ ready: true, id: currentSong ? String(currentSong.song_id) : "", rows: hostLyrics() || [] });
         } else if (cache.songs.length === 0) {
             work = Promise.resolve({ ready: !(running || authState === "unknown"), ok: false, said: autoNothing("songs") });
         } else {

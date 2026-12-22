@@ -88,6 +88,16 @@ final class AutoLists {
         return got;
     }
 
+    // The playing song's timed lyrics: id and rows, null with no answer
+    static JSONObject lines() {
+
+        try {
+            return ask(new JSONObject().put("lines", true), KEPT_MS);
+        } catch (JSONException e) {
+            return null;
+        }
+    }
+
     // Something to play: {play: id} or {search: words}. What went wrong in
     // words, or empty when it plays
     static String play(JSONObject what) {
@@ -107,7 +117,7 @@ final class AutoLists {
     // twice, or the song would start twice
     private static JSONObject ask(JSONObject what, long within) {
 
-        boolean plays = !what.has("list");
+        boolean plays = what.has("play") || what.has("search");
         long wait = plays ? PLAY_ASK_MS : ASK_MS;
         long until = System.currentTimeMillis() + within;
 
