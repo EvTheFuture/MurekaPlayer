@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.1.1
+
+In development.
+
+- **The add-on names the data it sends to Mureka.** Firefox lists, as the
+  add-on is installed or updated, that comments, plays, likes, song changes,
+  uploads and recordings are sent. They go to Mureka only, as before. The
+  player is the same as in 2.1.0. (2.1.0.1, the version on
+  addons.mozilla.org)
+
 ## 2.1.0
 
 Make songs on Mureka without leaving the player, keep the many versions of a
