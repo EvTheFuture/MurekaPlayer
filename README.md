@@ -129,6 +129,23 @@ browser download.
 - access to mureka.ai: to run the player and load the song list
 - access to static-cos.mureka.ai: the host that serves the audio files
 
+## Building the add-on from source
+
+For reviewers too. Nothing is minified, transpiled or taken from a package
+manager. `embed-webview.sh` writes `src/shared/` and
+`android/app/src/main/assets/webview.html` as they are into `src/player.js`,
+between its BEGIN and END markers, and `build.sh` packs the files the
+manifest names. On Ubuntu 24.04, any architecture:
+
+```sh
+sudo apt install jq zip unzip
+./embed-webview.sh
+./build.sh
+```
+
+The result is `mureka-player-firefox.zip` and `mureka-player-chromium.zip`,
+the files in them the same as in the published packages.
+
 ## Files
 
 - src/player.js              The player, shared by the app, the add-on and the bookmarklet

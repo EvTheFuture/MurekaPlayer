@@ -93,10 +93,10 @@ the APK from step 4 and publishes that APK, usually within some days. Do not
 copy `fdroid/dev.evthefuture.murekaplayer.yml` over the one in fdroiddata: it
 names only the newest build.
 
-**The first merge request is still open.** Bring its recipe to the new
-version, in the clone of the fdroiddata fork, on the request's own branch:
+**The first merge request is still open**, !54549. Bring its recipe to the
+new version, in the clone of the fdroiddata fork, on the request's own branch:
 
-    git pull
+    git checkout dev.evthefuture.murekaplayer && git pull
     cp ~/MurekaPlayer/fdroid/dev.evthefuture.murekaplayer.yml metadata/
     git add metadata/dev.evthefuture.murekaplayer.yml
     git commit -m "Mureka Player 2.1.0"
@@ -113,7 +113,15 @@ checkout of the tag and compare. If it differs from the published one, make
 
     make addons
 
-- `mureka-player-firefox.zip` to https://addons.mozilla.org/developers/
+- `mureka-player-firefox.zip` to https://addons.mozilla.org/developers/. Say
+  yes to the question about source code, since a script writes the shared
+  code into `src/player.js`, and upload the source of the same commit:
+
+      git archive --format=zip -o /tmp/mureka-player-source.zip HEAD
+
+  The notes to the reviewer need a Mureka account to test with, made for
+  this and nothing else. `data_collection_permissions` in `manifest.json`
+  has to name every kind of data sent, to Mureka included
 - `mureka-player-chromium.zip` to the Chrome Web Store's developer dashboard
 
 ## 8. The relay, when server/murekasync changed
