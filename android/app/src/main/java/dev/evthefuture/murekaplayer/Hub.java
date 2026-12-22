@@ -97,6 +97,9 @@ final class Hub {
     // The WebView the player runs in, while the activity is alive
     private static WeakReference<WebView> webRef = new WeakReference<>(null);
 
+    // Whether the page there now has published a state yet, so it answers
+    private static volatile boolean running = false;
+
     // Run when the notification asks the whole app to quit
     private static WeakReference<Runnable> quitRef = new WeakReference<>(null);
 
@@ -105,12 +108,14 @@ final class Hub {
 
     static void attach(WebView web, Runnable quit) {
 
+        running = false;
         webRef = new WeakReference<>(web);
         quitRef = new WeakReference<>(quit);
     }
 
     static void detach() {
 
+        running = false;
         webRef = new WeakReference<>(null);
         quitRef = new WeakReference<>(null);
     }
@@ -129,6 +134,10 @@ final class Hub {
 
     static JSONObject state() {
         return state;
+    }
+
+    static boolean running() {
+        return running;
     }
 
     // The state with its number, as soon as there is one newer than the one
@@ -178,6 +187,8 @@ final class Hub {
         }
 
         final JSONObject parsed;
+
+        running = true;
 
         synchronized (LOCK) {
 
@@ -418,6 +429,24 @@ final class Hub {
                 // a moment, or a paused song does not start again
                 PlayerWeb.wake();
                 web.evaluateJavascript(js, null);
+            }
+        });
+    }
+
+    // The page made ready to start a song, as before a command, for a
+    // question whose answer plays one. Safe from any thread
+    static void wake() {
+
+        PlayerService.commandArrived();
+
+        MAIN.post(() -> {
+
+            WebView web = webRef.get();
+
+            if (web != null) {
+
+                web.resumeTimers();
+                PlayerWeb.wake();
             }
         });
     }

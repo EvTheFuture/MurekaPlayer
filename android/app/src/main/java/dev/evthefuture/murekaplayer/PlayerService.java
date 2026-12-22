@@ -55,11 +55,14 @@ import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.net.VpnService;
 import android.net.wifi.WifiManager;
+import android.os.Binder;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.view.KeyEvent;
 
 import java.io.InputStream;
@@ -72,8 +75,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 // A foreground service, so Android keeps the app and its WebView running with
@@ -353,6 +358,20 @@ public class PlayerService extends Service implements Hub.Listener {
             public void onPlay() {
 
                 Hub.note("Media", "Media session: play");
+
+                // From a car, whose connection may have started the app:
+                // played once the player has loaded and has a song
+                if (AutoCar.connected()) {
+
+                    autoReady();
+
+                    if (!Hub.running() || title.isEmpty()) {
+
+                        autoPlay("search", "");
+                        return;
+                    }
+                }
+
                 Hub.command("takeSound", null);
                 Hub.command("play", null);
             }
@@ -395,6 +414,38 @@ public class PlayerService extends Service implements Hub.Listener {
                 Hub.command("seek", pos / 1000.0);
             }
 
+            // A song or a list picked on a car's screen
+            @Override
+            public void onPlayFromMediaId(String mediaId, Bundle extras) {
+
+                Hub.note("Media", "Media session: play " + mediaId);
+
+                if (mediaId != null && !AUTO_NOTHING.equals(mediaId)) {
+                    autoPlay("play", mediaId);
+                }
+            }
+
+            // Asked for by voice, with no words for just music
+            @Override
+            public void onPlayFromSearch(String query, Bundle extras) {
+
+                Hub.note("Media", "Media session: play \"" + query + "\"");
+                autoPlay("search", query == null ? "" : query);
+            }
+
+            // The extra buttons on a car's screen
+            @Override
+            public void onCustomAction(String action, Bundle extras) {
+
+                Hub.note("Media", "Media session: " + action);
+
+                if (AUTO_LIKE.equals(action)) {
+                    Hub.command("like", null);
+                } else if (AUTO_SHUFFLE.equals(action)) {
+                    Hub.command("shuffle", null);
+                }
+            }
+
             // Not used for anything yet, noted so the debug overlay shows
             // what a car or headset sends
             @Override
@@ -409,6 +460,10 @@ public class PlayerService extends Service implements Hub.Listener {
         });
         session.setSessionActivity(openAppIntent());
         session.setActive(true);
+
+        // The same session for Android Auto, waiting for it when a car
+        // started this service
+        AutoService.session(session.getSessionToken());
 
         // The volume buttons already moving more steps from before
         applyVolumeKeys();
@@ -438,6 +493,13 @@ public class PlayerService extends Service implements Hub.Listener {
         server.start();
 
         instance = this;
+
+        // Whether a car's screen shows the player
+        AutoCar.watch(this);
+
+        if (AutoCar.connected()) {
+            autoReady();
+        }
 
         // Power saving, following the charger or chosen Bluetooth devices
         ChargeWatch.start(this);
@@ -997,6 +1059,8 @@ public class PlayerService extends Service implements Hub.Listener {
         }
 
         instance = null;
+        AutoService.sessionEnded();
+        autoWork.shutdownNow();
 
         if (hotspotWatcher != null) {
 
@@ -1044,9 +1108,164 @@ public class PlayerService extends Service implements Hub.Listener {
         super.onDestroy();
     }
 
+    // Bound only by AutoService, in the same process, to keep this service
+    // and its media session while a car is connected
     @Override
     public IBinder onBind(Intent intent) {
-        return null;
+        return new Binder();
+    }
+
+    // ---- Android Auto
+
+    // The row that only says why a list is empty, and the extra buttons
+    static final String AUTO_NOTHING = "nothing";
+    private static final String AUTO_LIKE = "like";
+    private static final String AUTO_SHUFFLE = "shuffle";
+
+    // How long a word about something that did not work is shown in the car
+    private static final long AUTO_SAY_MS = 6000;
+
+    private final ExecutorService autoWork = Executors.newSingleThreadExecutor();
+    private String autoText = "";
+    private long autoTextUntil = 0;
+    private int autoAsking = 0;
+    private long lastPositionMs = 0;
+    private long lastPositionAt = 0;
+    private boolean liked = false;
+    private boolean shuffled = false;
+    private boolean signedOut = false;
+
+    // A car's screen came or went, see AutoCar. Main thread
+    static void autoChanged(boolean connected) {
+
+        PlayerService s = instance;
+
+        if (s == null || s.destroyed) {
+            return;
+        }
+
+        if (connected) {
+            s.autoReady();
+        } else if (s.playing && !s.soundInBrowser) {
+
+            // The music went out through the car, it is not to go on from
+            // the device's own speaker
+            Hub.note("Auto", "paused, the car is gone");
+            Hub.command("pause", null);
+        }
+
+        s.sendPlaybackState(s.positionNow());
+    }
+
+    // Where the song is by now, moved on from the last word of it
+    private long positionNow() {
+        return lastPositionMs + (playing ? SystemClock.elapsedRealtime() - lastPositionAt : 0);
+    }
+
+    // The player there and the service in front, so the music may play with
+    // nothing of the app on the device's screen
+    private void autoReady() {
+
+        ensurePlayer();
+
+        if (foregroundTypes != 0) {
+            return;
+        }
+
+        try {
+            startForegroundService(new Intent(this, PlayerService.class));
+        } catch (RuntimeException e) {
+
+            // Android may refuse it from the background. The car's own
+            // connection keeps the app running meanwhile, and Play asks again
+            Hub.note("Auto", "the service could not go to the foreground, " + e.getClass().getSimpleName());
+        }
+    }
+
+    // Something picked or asked for in the car, played by the player as
+    // soon as it runs. What went wrong is shown there
+    private void autoPlay(final String how, final String what) {
+
+        autoReady();
+        Hub.command("takeSound", null);
+
+        // Nothing to show yet, the car says that it is loading meanwhile
+        autoAsking++;
+        sendPlaybackState(positionNow());
+
+        try {
+
+            autoWork.execute(() -> {
+
+                String wrong;
+
+                try {
+                    wrong = AutoLists.play(new JSONObject().put(how, what));
+                } catch (JSONException e) {
+                    wrong = "";
+                }
+
+                final String say = wrong;
+
+                main.post(() -> {
+
+                    autoAsking--;
+                    autoSay(say);
+                });
+            });
+        } catch (RejectedExecutionException e) {
+
+            autoAsking--;
+            Hub.note("Auto", "the player's service is ending");
+        }
+    }
+
+    private void autoSay(String text) {
+
+        if (destroyed) {
+            return;
+        }
+
+        autoText = text;
+        autoTextUntil = System.currentTimeMillis() + AUTO_SAY_MS;
+        sendPlaybackState(positionNow());
+
+        if (text.isEmpty()) {
+            return;
+        }
+
+        Hub.note("Auto", "said in the car: " + text);
+        main.postDelayed(() -> {
+
+            if (!destroyed && System.currentTimeMillis() >= autoTextUntil) {
+
+                autoText = "";
+                sendPlaybackState(positionNow());
+            }
+        }, AUTO_SAY_MS + 100);
+    }
+
+    // What only a car's screen gets with the playback state: heart and
+    // shuffle as buttons, and a word about something that did not work
+    private void addAuto(PlaybackState.Builder b) {
+
+        if (!AutoCar.connected()) {
+            return;
+        }
+
+        if (!title.isEmpty()) {
+
+            b.addCustomAction(new PlaybackState.CustomAction.Builder(AUTO_LIKE, liked ? "Remove like" : "Like",
+                liked ? R.drawable.ic_auto_heart : R.drawable.ic_auto_heart_off).build());
+            b.addCustomAction(new PlaybackState.CustomAction.Builder(AUTO_SHUFFLE, shuffled ? "Shuffle off" : "Shuffle on",
+                shuffled ? R.drawable.ic_auto_shuffle : R.drawable.ic_auto_shuffle_off).build());
+        }
+
+        if (!autoText.isEmpty()) {
+            b.setErrorMessage(autoText);
+        } else if (title.isEmpty() && signedOut) {
+            b.setErrorMessage("Sign in to Mureka in the app first");
+        }
     }
 
     // A new state from the player, about once a second
@@ -1066,6 +1285,9 @@ public class PlayerService extends Service implements Hub.Listener {
             applyQuiet();
         }
 
+        liked = s.optBoolean("liked", false);
+        shuffled = s.optBoolean("shuffle", false);
+        signedOut = "no".equals(s.optString("signedIn", "unknown"));
         artOnResume = s.optBoolean("artOnResume", false);
         artOnConnect = s.optBoolean("artOnConnect", false);
         coverResend = s.optString("coverResend", "title");
@@ -1317,6 +1539,12 @@ public class PlayerService extends Service implements Hub.Listener {
     private void resendMetadata() {
 
         if (title.isEmpty()) {
+            return;
+        }
+
+        // Android Auto reads the cover from the session itself, a loading
+        // one before it would only flash on the car's screen
+        if (AutoCar.connected()) {
             return;
         }
 
@@ -2081,18 +2309,27 @@ public class PlayerService extends Service implements Hub.Listener {
         int state = title.isEmpty() ? PlaybackState.STATE_NONE
             : (playing ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED);
 
+        if (title.isEmpty() && autoAsking > 0 && AutoCar.connected()) {
+            state = PlaybackState.STATE_BUFFERING;
+        }
+
         putPlaybackState(state, positionMs);
     }
 
     private void putPlaybackState(int state, long positionMs) {
 
-        session.setPlaybackState(new PlaybackState.Builder()
+        PlaybackState.Builder b = new PlaybackState.Builder()
             .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
                 | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP
                 | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
-                | PlaybackState.ACTION_SEEK_TO)
-            .setState(state, positionMs, state == PlaybackState.STATE_PLAYING ? 1f : 0f)
-            .build());
+                | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_PLAY_FROM_MEDIA_ID
+                | PlaybackState.ACTION_PLAY_FROM_SEARCH)
+            .setState(state, positionMs, state == PlaybackState.STATE_PLAYING ? 1f : 0f);
+
+        lastPositionMs = positionMs;
+        lastPositionAt = SystemClock.elapsedRealtime();
+        addAuto(b);
+        session.setPlaybackState(b.build());
 
         // Each change in the debug log, to lay beside the buttons that did
         // or did not come from a car

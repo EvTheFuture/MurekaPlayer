@@ -4,6 +4,15 @@
 
 In development.
 
+- **Android Auto.** The car's screen shows Songs, Playlists, Liked and
+  Queue, with covers, and plays what is picked there with the rest of its
+  list after it, or a whole list shuffled. Heart and shuffle are buttons
+  beside the playing song. Songs and playlists can be asked for by voice.
+  The lists are kept, so they are there while the player still starts, and
+  the music pauses when the car disconnects. Only Android Auto and Google's
+  assistant can read the lists, so a car on Bluetooth alone works as before.
+  Android Auto needs Unknown sources switched on in its developer settings.
+  Not tried in a car yet. (2.1.0.2)
 - **The add-on names the data it sends to Mureka.** Firefox lists, as the
   add-on is installed or updated, that comments, plays, likes, song changes,
   uploads and recordings are sent. They go to Mureka only, as before. The

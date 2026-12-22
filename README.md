@@ -44,6 +44,12 @@ Mureka.
 
 - Keeps playing with the screen off and the app closed, controlled from the
   lock screen and any Bluetooth device.
+- **Android Auto** shows the songs, playlists, liked songs and the queue on
+  the car's screen, plays what is picked there, and takes "play ... on
+  Mureka Player" by voice. Android Auto shows apps from outside Google Play
+  only after *Unknown sources* is switched on: in Android's settings, open
+  Android Auto, tap the version at the bottom ten times, then the menu at the
+  top, Developer settings, Unknown sources.
 - Starts by itself when the device starts and after an update.
 - Tells of new versions: the settings' gear turns cyan, and About Mureka
   Player opens the download. Off by default when installed from F-Droid.

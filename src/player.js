@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.1";
+    const VERSION = "2.1.0.2";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -52946,6 +52946,7 @@
         window.__murekaHostShareLine = hostShareLine;
         window.__murekaHostList = hostList;
         window.__murekaHostPlayAsked = hostPlayAsked;
+        window.__murekaHostAuto = hostAuto;
         window.__murekaHostQueue = hostQueue;
         window.__murekaHostPanel = hostPanel;
         window.__murekaHostSongMenu = hostSongMenuAsked;
@@ -78143,6 +78144,449 @@
         } finally {
             playAskedBusy = false;
         }
+    }
+
+    // ---- Android Auto: the lists the app shows on a car's screen, and a
+    // song, a playlist or a search played from there. A list is "queue",
+    // "songs", "liked", "playlists" or "pl:" and a playlist's id. A song's
+    // name there is its list and its id, so the list plays on from it
+
+    // The most songs of a list, a car shows only so many anyway
+    const AUTO_MAX = 300;
+
+    // How long the playlists may take to come from Mureka
+    const AUTO_READ_MS = 8000;
+
+    // Playable from a car: finished, not left out, and offline only what is
+    // stored on this device
+    function autoPlayable(song) {
+
+        return !!song && !isStubSong(song) && isUsableSong(song) && !!song.mp3_url && !isIgnored(song)
+            && (!offlineMode() || cachedIds.has(song.song_id));
+    }
+
+    // A promise given up on after a while, for an answer that must come
+    function autoWithin(promise, ms) {
+
+        return Promise.race([promise, new Promise(function (ok) {
+            setTimeout(ok, ms);
+        })]).catch(function () {
+            return null;
+        });
+    }
+
+    // The playlists read from Mureka once, a reading under way waited for
+    async function autoPlaylistsRead(ms) {
+
+        const until = Date.now() + ms;
+
+        if (playlistsRead || offlineMode()) {
+            return;
+        }
+
+        if (!playlistsLoading) {
+
+            await autoWithin(loadPlaylists(), ms);
+            return;
+        }
+
+        while (playlistsLoading && Date.now() < until) {
+            await autoWithin(new Promise(function () {
+            }), 200);
+        }
+    }
+
+    function autoPlaylistSongs(id) {
+
+        const pl = playlistById(id);
+        const detail = playlistDetails.get(String(id));
+        const byId = new Map();
+
+        for (const s of cache.songs) {
+            byId.set(String(s.song_id), s);
+        }
+
+        const order = detail && Array.isArray(detail.order) ? detail.order : (pl ? Array.from(pl.ids) : []);
+
+        return order.map(function (sid) {
+            return byId.get(sid) || (detail ? detail.songs.get(sid) : null);
+        }).filter(autoPlayable);
+    }
+
+    // The songs of a list, in the order they play. The library's as the
+    // list here shows them, the filters included, an open playlist not
+    function autoListSongs(list) {
+
+        if (list === "songs") {
+
+            return (activePlaylist ? cache.songs : queueOrder()).filter(function (s) {
+                return autoPlayable(s) && passesSongFilters(s);
+            });
+        }
+
+        if (list === "liked") {
+
+            return cache.songs.filter(function (s) {
+                return s.is_liked === true && autoPlayable(s);
+            });
+        }
+
+        if (list.indexOf("pl:") === 0) {
+            return autoPlaylistSongs(list.slice(3));
+        }
+
+        return [];
+    }
+
+    function autoItem(song, id) {
+
+        return {
+            id: id,
+            title: (song.title || "").trim() || "Untitled",
+            sub: formatMeta(settings.metaSubtitle, song),
+            cover: coverUrl(song)
+        };
+    }
+
+    // What to say in place of an empty list
+    function autoNothing(list) {
+
+        if (authState === "no" && cache.songs.length === 0) {
+            return "Sign in to Mureka in the app first";
+        }
+
+        if (offlineMode()) {
+            return "Offline, no stored songs here";
+        }
+
+        if (list === "queue") {
+            return "Nothing in the queue";
+        }
+
+        return list === "playlists" ? "No playlists" : "No songs here";
+    }
+
+    // One list for the car: {ready, items, note}. Not ready while the
+    // library is still on its way, the app asks again then
+    async function autoList(list) {
+
+        if (cache.songs.length === 0 && (running || authState === "unknown")) {
+            return { ready: false, items: [], note: "" };
+        }
+
+        let items = [];
+
+        if (list === "queue") {
+
+            const held = heldQueue();
+
+            // From the playing song on, each with its place, since a song
+            // may be in the queue twice
+            for (let i = Math.max(0, held.pos); i < held.q.length && items.length < AUTO_MAX; i += 1) {
+
+                if (autoPlayable(held.q[i])) {
+                    items.push(autoItem(held.q[i], "queue/" + i + "/" + held.q[i].song_id));
+                }
+            }
+        } else if (list === "playlists") {
+
+            await autoPlaylistsRead(AUTO_READ_MS);
+
+            items = playlists.slice(0, AUTO_MAX).map(function (p) {
+
+                return {
+                    id: "pl:" + p.playlist_id,
+                    title: p.name,
+                    sub: p.song_count + (p.song_count === 1 ? " song" : " songs"),
+                    cover: p.cover ? coverUrl({ cover: p.cover }) : "",
+                    browse: true
+                };
+            });
+        } else {
+
+            if (list.indexOf("pl:") === 0) {
+
+                const pl = playlistById(list.slice(3));
+                const known = playlistDetails.get(list.slice(3));
+
+                if (pl && !offlineMode() && (!known || Date.now() - known.at > PLAYLIST_FRESH_MS)) {
+                    await autoWithin(readPlaylist(pl), AUTO_READ_MS);
+                }
+            }
+
+            const songs = autoListSongs(list);
+
+            items = songs.slice(0, AUTO_MAX).map(function (s) {
+                return autoItem(s, list + "/" + s.song_id);
+            });
+
+            if (songs.length > 1) {
+                items.unshift({ id: "shuffle/" + list, title: "Shuffle all", sub: songs.length + " songs", cover: "" });
+            }
+        }
+
+        return { ready: true, items: items, note: items.length === 0 ? autoNothing(list) : "" };
+    }
+
+    // Songs made the queue and played from start, or from the first. The
+    // song already playing goes on as it is, only what follows changes
+    function autoStart(songs, start, mix) {
+
+        const first = start || (mix ? null : songs[0]);
+        const rest = first && mix ? songs.filter(function (s) {
+            return s.song_id !== first.song_id;
+        }) : songs;
+        const next = mix ? (first ? [first] : []).concat(shuffleCopy(rest)) : songs.slice();
+        const at = first ? next.findIndex(function (s) {
+            return s.song_id === first.song_id;
+        }) : 0;
+        const same = !!(first && currentSong && currentSong.song_id === first.song_id && audio && audio.src);
+
+        const put = function () {
+
+            dropNextReady();
+            playNextMarks.clear();
+            playLastMarks.clear();
+            runMarks.clear();
+            resumeState = null;
+            queue = next;
+            queuePos = Math.max(0, at);
+            queueOwn = true;
+        };
+
+        if (same) {
+
+            put();
+            renderList();
+            saveQueue();
+            setArtTransition("none");
+            setArtSources();
+            positionArt(0);
+            prefetchNext();
+
+            if (audio.paused) {
+                startAudioPlayback();
+            }
+
+            return;
+        }
+
+        switchSong("tap", function () {
+
+            put();
+            playCurrent();
+        });
+    }
+
+    // A song's, a playlist's or a search's words to compare: small letters,
+    // no accents, no signs
+    function autoWords(text) {
+
+        return String(text || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+            .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+    }
+
+    // How well a name fits what was asked for, 0 for not at all
+    function autoFit(name, asked) {
+
+        const n = autoWords(name);
+
+        if (!n || !asked) {
+            return 0;
+        }
+
+        if (n === asked) {
+            return 100;
+        }
+
+        if ((" " + n + " ").indexOf(" " + asked + " ") >= 0) {
+            return n.indexOf(asked) === 0 ? 70 : 60;
+        }
+
+        // Every word asked for somewhere in it, in any order
+        const words = n.split(" ");
+
+        return asked.split(" ").every(function (w) {
+            return words.indexOf(w) >= 0;
+        }) ? 40 : (n.indexOf(asked) >= 0 ? 20 : 0);
+    }
+
+    // Asked for by voice: the playlist or the songs whose names fit best,
+    // then the rest of the library, so the music goes on after them
+    async function autoSearch(query) {
+
+        const asked = autoWords(query);
+
+        if (!asked) {
+
+            if (!audio || !audio.src || audio.paused) {
+                togglePlayPause();
+            }
+
+            return { ok: true, said: "" };
+        }
+
+        const forPlaylist = asked.replace(/^(my |the )?playlist /, "").replace(/ playlist$/, "");
+        const named = forPlaylist !== asked;
+
+        await autoPlaylistsRead(named ? AUTO_READ_MS : 2500);
+
+        let best = null;
+        let bestFit = 0;
+
+        for (const p of playlists) {
+
+            const fit = autoFit(p.name, forPlaylist);
+
+            if (fit > bestFit) {
+                best = p;
+                bestFit = fit;
+            }
+        }
+
+        const fits = [];
+
+        for (const s of cache.songs) {
+
+            const fit = autoPlayable(s) ? autoFit(s.title, asked) : 0;
+
+            if (fit > 0) {
+                fits.push({ song: s, fit: fit });
+            }
+        }
+
+        // The newest first among those that fit as well
+        fits.sort(function (a, b) {
+            return b.fit - a.fit;
+        });
+
+        if (best && (named || fits.length === 0 || bestFit > fits[0].fit)) {
+
+            const done = await autoPlayId("play/pl:" + best.playlist_id);
+
+            if (done.ok) {
+                return done;
+            }
+        }
+
+        if (fits.length === 0) {
+            return { ok: false, said: "Nothing called " + String(query).trim().slice(0, 60) };
+        }
+
+        const found = fits.map(function (f) {
+            return f.song;
+        });
+        const taken = new Set(found.map(function (s) {
+            return s.song_id;
+        }));
+
+        autoStart(found.concat(shuffleCopy(autoListSongs("songs").filter(function (s) {
+            return !taken.has(s.song_id);
+        }))), found[0], false);
+
+        return { ok: true, said: "" };
+    }
+
+    // An item of a list picked in the car: a song with its list, all of a
+    // list shuffled, or all of it from the top
+    async function autoPlayId(id) {
+
+        const whole = /^(shuffle|play)\/(.+)$/.exec(id);
+        const list = whole ? whole[2] : id.slice(0, Math.max(0, id.indexOf("/")));
+        const rest = whole ? "" : id.slice(id.indexOf("/") + 1);
+
+        if (list === "queue") {
+
+            const held = heldQueue();
+            const sid = rest.slice(rest.indexOf("/") + 1);
+            const fits = function (s) {
+                return !!s && String(s.song_id) === sid;
+            };
+            let at = Number(rest.split("/")[0]);
+
+            // The queue moved on since the list was shown
+            if (!fits(held.q[at])) {
+                at = held.q.findIndex(fits);
+            }
+
+            if (at < 0) {
+                return { ok: false, said: "That song is no longer in the queue" };
+            }
+
+            if (held.resumed) {
+
+                resumeState.queuePos = at;
+                resumeState.time = 0;
+                startPlay();
+            } else {
+                hostCommand("queueJump", at);
+            }
+
+            return { ok: true, said: "" };
+        }
+
+        if (list.indexOf("pl:") === 0 && !playlistDetails.has(list.slice(3)) && !offlineMode()) {
+
+            const pl = playlistById(list.slice(3));
+
+            if (pl) {
+                await autoWithin(readPlaylist(pl), AUTO_READ_MS);
+            }
+        }
+
+        const songs = autoListSongs(list);
+        const song = whole ? null : songs.find(function (s) {
+            return String(s.song_id) === rest;
+        });
+
+        if (songs.length === 0 || (!whole && !song)) {
+            return { ok: false, said: songs.length === 0 ? autoNothing(list) : "That song cannot be played now" };
+        }
+
+        // The library as the list here has it is the ordinary queue, which
+        // new songs come into
+        if (list === "songs" && song && !activePlaylist) {
+
+            queueOwn = false;
+            playFromTapped(song.song_id);
+            return { ok: true, said: "" };
+        }
+
+        autoStart(songs, song || null, whole ? whole[1] === "shuffle" || shuffleMode : shuffleMode);
+
+        return { ok: true, said: "" };
+    }
+
+    // Asked by the app, answered through the bridge once done:
+    // {list} for a list, {play} with an item's id, {search} with words
+    function hostAuto(id, ask) {
+
+        const a = ask && typeof ask === "object" ? ask : {};
+        let work;
+
+        if (typeof a.list === "string") {
+            work = autoList(a.list);
+        } else if (cache.songs.length === 0) {
+            work = Promise.resolve({ ready: !(running || authState === "unknown"), ok: false, said: autoNothing("songs") });
+        } else {
+
+            dbgLog("Auto", typeof a.play === "string" ? "asked to play " + a.play.slice(0, 80)
+                : "asked for \"" + String(a.search || "").slice(0, 80) + "\"");
+            work = typeof a.play === "string" ? autoPlayId(a.play) : autoSearch(a.search);
+        }
+
+        work.then(function (answer) {
+
+            if (answer.said) {
+                dbgLog("Auto", answer.said);
+            }
+
+            hostReply(id, JSON.stringify(Object.assign({ ready: true }, answer)));
+        }, function (e) {
+
+            dbgLog("Auto", "failed: " + errText(e));
+            hostReply(id, JSON.stringify({ ready: true, ok: false, items: [], note: "", said: "That did not work, try again" }));
+        });
     }
 
     // What an address asked: { what: "next-new" | "latest" | "feed", id,

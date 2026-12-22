@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A heart's outline, a song not liked, on a car's screen with Android Auto -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M12,20.5C5.5,15.6 3,12.4 3,8.7A4.7,4.7 0,0 1,12 6.8A4.7,4.7 0,0 1,21 8.7C21,12.4 18.5,15.6 12,20.5z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+</vector>

@@ -52,9 +52,12 @@
         android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
 
-    <!-- Whether WireGuard is installed, for the settings -->
+    <!-- Whether WireGuard is installed, for the settings, and whether
+         Android Auto shows the player in a car -->
     <queries>
         <package android:name="com.wireguard.android" />
+        <package android:name="com.google.android.projection.gearhead" />
+        <provider android:authorities="androidx.car.app.connection" />
     </queries>
 
     <application
@@ -89,6 +92,27 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Serves a remote control page to the car browser on the local network" />
         </service>
+
+        <!-- Android Auto: a media app, its lists and the covers in them.
+             Both answer only Android Auto and the assistant, see
+             AutoService.trusted -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
+        <service
+            android:name=".AutoService"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
+        <provider
+            android:name=".AutoCovers"
+            android:authorities="${applicationId}.autocovers"
+            android:exported="true" />
 
         <!-- Gives the phone the car address, which is not private, so the
              Tesla browser accepts it. It carries no traffic -->

@@ -248,6 +248,8 @@ final class PlayerWeb {
             host.finishApp();
         }
 
+        AutoService.quit();
+
         if (appContext != null) {
             appContext.stopService(new Intent(appContext, PlayerService.class));
         }
