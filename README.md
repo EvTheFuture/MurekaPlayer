@@ -45,6 +45,8 @@ Mureka.
 - Keeps playing with the screen off and the app closed, controlled from the
   lock screen and any Bluetooth device.
 - Starts by itself when the device starts and after an update.
+- Tells of new versions: the settings' gear turns cyan, and About Mureka
+  Player opens the download. Off by default when installed from F-Droid.
 - Serves the web view on port 8080, to the phone's hotspot and Wi-Fi
   networks, never the mobile network. The addresses are in the notification
   and under About Mureka Player in the settings. A password for the web view
@@ -115,7 +117,7 @@ or the app for instant and offline playing. The dot beside a song shows the
 cache, not the files downloaded.
 
 In the add-on, Download saves into a Mureka subfolder of your download
-directory with no dialog. In the app it uses Android's save dialog, and where
+directory with no dialog. In the app it saves into Downloads/Mureka, and where
 the browser can hand files to other apps, **Share** sends the song on. In the
 bookmarklet, playing always works, but the cache and downloads depend on the
 audio host allowing the files to be fetched, and a download is a normal
@@ -146,6 +148,7 @@ browser download.
 - .githooks/pre-commit       Refuses a commit whose player or page lacks the current shared code or page
 - release-bookmarklet.sh     Pins the release bookmarklet to a tag
 - privacy.html               The privacy policy
+- RELEASING.md               How a release is made, step by step
 
 ## Development
 

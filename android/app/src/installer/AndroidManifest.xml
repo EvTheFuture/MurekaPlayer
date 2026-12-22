@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Merged into the app only for test builds, a version with a fourth
+     number such as 2.1.0.5, see android/app/build.gradle. A release, 2.1.0
+     say, goes without: an app that can install others next to everything
+     else this one does is taken for harmful by Play Protect. A release
+     opens the new version's APK in the browser instead -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- New versions of the app installed from the About page, through
+         Android's installer, which asks first -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application>
+
+        <!-- The downloaded update, cache/updates/update.apk, lent to
+             Android's installer -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updateprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
+    </application>
+</manifest>

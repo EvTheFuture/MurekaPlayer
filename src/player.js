@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.456";
+    const VERSION = "2.1.0";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -13774,7 +13774,14 @@
     }
 
     // Pick the download path for the current host
+    // items: {url, filename, id}. Where the player hears nothing back, the
+    // songs are marked as downloaded when asked for, in the app once each
+    // one is saved
     function requestDownload(items) {
+
+        if (!appSavesSongs()) {
+            markDownloaded(items);
+        }
 
         if (isExtensionHost()) {
             downloadViaExtension(items);
@@ -13782,6 +13789,54 @@
             downloadViaApp(items);
         } else {
             downloadViaBrowser(items);
+        }
+    }
+
+    // Remembered, so a later Download list skips them
+    function markDownloaded(items) {
+
+        items.forEach(function (it) {
+            downloadedIds.add(it.id);
+        });
+        saveDownloadedIds();
+    }
+
+    // Before 2.1 the app marked songs it never saved, so its marks are
+    // cleared once
+    const APP_MARKS_KEY = "mureka_app_downloads_marked_v1";
+
+    function clearOldAppMarks() {
+
+        if (!appSavesSongs()) {
+            return;
+        }
+
+        try {
+
+            if (localStorage.getItem(APP_MARKS_KEY)) {
+                return;
+            }
+
+            localStorage.setItem(APP_MARKS_KEY, "1");
+        } catch (e) {
+            return;
+        }
+
+        if (downloadedIds.size > 0) {
+
+            dbgLog("Download", downloadedIds.size + " songs marked as downloaded before the app saved any, the marks cleared");
+            downloadedIds.clear();
+            saveDownloadedIds();
+        }
+    }
+
+    // The songs being saved in the app, {stop}, one run at a time
+    let appSaveJob = null;
+
+    function stopAppSave() {
+
+        if (appSaveJob) {
+            appSaveJob.stop = true;
         }
     }
 
@@ -13842,13 +13897,31 @@
     // Through the app into Downloads/Mureka, one song after another
     async function downloadViaApp(items) {
 
+        if (appSaveJob) {
+
+            showToast("Songs are being saved already", false);
+            return;
+        }
+
+        const job = { stop: false };
         let ok = 0;
         let fail = 0;
         let where = "";
 
+        appSaveJob = job;
+
         showToast(items.length === 1 ? "Saving the song" : "Saving " + items.length + " songs", "wait");
 
         for (const item of items) {
+
+            if (job.stop) {
+                break;
+            }
+
+            // One song needs no line with a Stop
+            if (items.length > 1) {
+                setProgress("download", "Saving songs", ok + fail, items.length);
+            }
 
             const name = item.filename.replace(/^Mureka\//, "");
             let id = -1;
@@ -13882,6 +13955,7 @@
 
                 where = saved;
                 ok += 1;
+                markDownloaded([item]);
                 dbgLog("Download", name + " from " + song.from + ", " + Math.round(song.blob.size / 1024) + " kB");
             } catch (e) {
 
@@ -13894,11 +13968,19 @@
             }
         }
 
-        const text = ok === 1 && !fail ? "Saved in " + where
-            : "Saved " + ok + " in Downloads/Mureka" + (fail ? ", " + fail + " failed" : "");
+        appSaveJob = null;
+
+        if (progressKind === "download") {
+            setProgress(null);
+        }
+
+        const text = (job.stop ? "Stopped, saved " + ok + " of " + items.length + " in Downloads/Mureka"
+            : ok === 1 && !fail ? "Saved in " + where
+            : "Saved " + ok + " in Downloads/Mureka") + (fail ? ", " + fail + " failed" : "");
 
         setStatus(text);
-        showToast(text, ok > 0 && !fail);
+        showToast(text, (ok > 0 || job.stop) && !fail);
+        renderList();
     }
 
     // Extension path, relay to the content script, which saves into the Mureka
@@ -14624,11 +14706,7 @@
     // Hand one song to the browser's downloads under the chosen name
     function saveOne(song, url, name) {
 
-        requestDownload([{ url: url, filename: "Mureka/" + name }]);
-
-        // Remember it so a later Download all can skip it
-        downloadedIds.add(song.song_id);
-        saveDownloadedIds();
+        requestDownload([{ url: url, filename: "Mureka/" + name, id: song.song_id }]);
 
         if (!repaintSongRow(song)) {
             renderList();
@@ -31804,6 +31882,14 @@
             return;
         }
 
+        // The song being saved is finished, the rest left
+        if (kind === "download") {
+
+            stopAppSave();
+            setProgress(null);
+            return;
+        }
+
         if (kind === "cache" || cacheRunning) {
 
             cacheRunning = false;
@@ -33441,7 +33527,7 @@
         });
 
         const items = pending.map(function (s) {
-            return { url: songUrl(s), filename: "Mureka/" + fileName(s) };
+            return { url: songUrl(s), filename: "Mureka/" + fileName(s), id: s.song_id };
         }).filter(function (it) {
             return it.url;
         });
@@ -33451,15 +33537,9 @@
             return;
         }
 
-        // Mark them as downloaded up front, the folder is not readable from here
-        pending.forEach(function (s) {
-            downloadedIds.add(s.song_id);
-        });
-        saveDownloadedIds();
-        renderList();
-
         setStatus("Saving " + items.length + " songs to the Mureka folder...");
         requestDownload(items);
+        renderList();
     }
 
     // Reflect the running state on the cache button
@@ -52844,6 +52924,7 @@
         }
 
         window.__murekaHostCommand = hostCommand;
+        clearOldAppMarks();
 
         // More volume steps already on from before, and the step sizes of
         // the speakers set here
@@ -64587,7 +64668,12 @@
                 barBox.style.display = phase === "downloading" || phase === "verifying" ? "" : "none";
                 bar.style.width = (phase === "verifying" ? 100 : Math.max(0, st.percent || 0)) + "%";
                 installBtn.style.display = rel || phase === "ready" || phase === "installing" ? "" : "none";
-                installBtn.textContent = rel ? "Download & install " + rel.versionName : "Download & install";
+
+                // A release opens the APK in the browser, only a test build
+                // installs it itself
+                const act = st.installs === false ? "Download" : "Download & install";
+
+                installBtn.textContent = rel ? act + " " + rel.versionName : act;
                 installBtn.disabled = busy;
                 checkBtn.disabled = busy;
                 installBtn.style.opacity = busy ? "0.5" : "";
@@ -64601,7 +64687,7 @@
 
             updatePaint = paintUpdates;
             aboutPage.appendChild(makeLabel("Updates"));
-            aboutPage.appendChild(makeHint("New versions of the app from the channel chosen. Stable is the GitHub releases, Release Candidate and Devel are test builds. Android installs a version only over an older one with the same signing key, and asks first."));
+            aboutPage.appendChild(makeHint("New versions of the app from the channel chosen. Stable is the GitHub releases, Release Candidate and Devel are test builds. Android installs a version only over an older one with the same signing key, and asks first. A release opens the download in the browser, test builds download and install it here."));
             aboutPage.appendChild(makeDropRow("Channel", [
                 { label: "Stable (GitHub)", value: "stable" },
                 { label: "Release Candidate (valitron.se)", value: "rc" },

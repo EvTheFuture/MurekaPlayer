@@ -1,0 +1,9 @@
+Create songs on Mureka from the app, with remixes and templates
+Sets for the versions of a song, and Mureka's playlists
+Comments and notifications
+Sound profiles, night mode and finer volume steps
+Listening together over a relay of your own
+Likes and new titles made offline are sent later
+Downloads in Downloads/Mureka
+The web view does nearly all the player does, also over https
+Security: stricter limits for the web view

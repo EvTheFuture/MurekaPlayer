@@ -2,8 +2,46 @@
 
 ## 2.1.0
 
-In development.
+Make songs on Mureka without leaving the player, keep the many versions of a
+song together, and play together with others. The web view, the page another
+browser shows, now does nearly everything the player does, also in the add-on
+and the bookmarklet.
 
+- **Create.** Songs made on Mureka from the player: lyrics and style, Easy
+  mode, templates, remixes of your own or uploaded songs, credits left, and
+  the new songs played when they are ready.
+- **Sets and playlists.** The versions of a song kept together as a set, new
+  ones put in as they come, and Mureka's own playlists made, edited and
+  played.
+- **Comments and notifications.** Mureka's notifications under a bell, and
+  a song's comments read, written and answered.
+- **Sound.** Sound profiles with an equalizer for each speaker, a night mode,
+  finer volume steps that can be trained by ear, and the music in a browser
+  and on the Android device at once, in step.
+- **Tempo and waveform.** A song's BPM worked out from its audio, and a
+  waveform to zoom in while it plays.
+- **Listening together.** In the Android app, players in different places
+  share one queue and a chat, over a small relay of your own.
+- **Offline.** Likes, new titles and plays made without a connection are sent
+  later, and songs can be downloaded to Downloads/Mureka in the app.
+- **The Android app** tells of new versions, reconnects a Bluetooth device
+  that lost its covers, shows Wi-Fi and the hotspot, and serves the web view
+  over https with a certificate of your own.
+- **Security.** Stricter limits on what the web view and Mureka's page may
+  do, and a policy that keeps foreign scripts out of the web view.
+
+### Everything, newest first
+
+- **A release opens a new version in the browser.** Play Protect took the
+  app for harmful as it came with an installer of its own. A release now
+  tells of a new version as before, and Download opens the APK in the
+  browser. Test builds, with a fourth number in their version, still
+  download, check and install it themselves.
+- **Only saved songs count as downloaded, and Download list has a Stop.**
+  In the Android app songs were marked as downloaded before they were
+  saved, so Download list skipped those that never were. A song is marked
+  once it is saved, the old marks are cleared once, and a list being saved
+  shows how far it is, with a Stop.
 - **Downloaded songs are saved in the Android app.** A download in the
   app went the browser's way, a download link, which Android's web view
   does nothing with: no file was made, and the player still said it was

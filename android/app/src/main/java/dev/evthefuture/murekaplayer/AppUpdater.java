@@ -21,6 +21,7 @@
 
 package dev.evthefuture.murekaplayer;
 
+import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -64,10 +65,12 @@ import org.json.JSONObject;
 
 // New versions of the app from one of three channels: stable from the
 // GitHub releases, rc and devel from manifests on valitron.se. Checked on
-// a background thread, downloaded into the app's cache, its size and
-// SHA-256 checked against the manifest, its package, version and signing
-// key against the app installed, then handed to Android's installer, which
-// asks. Where it stands is told to the player for the About page
+// a background thread. A test build downloads it into the app's cache,
+// checks its size and SHA-256 against the manifest, its package, version
+// and signing key against the app installed, and hands it to Android's
+// installer, which asks. A release has no leave to install apps, see
+// src/installer/AndroidManifest.xml, and opens the APK in the browser.
+// Where it stands is told to the player for the About page
 final class AppUpdater {
 
     static final String STABLE = "stable";
@@ -543,6 +546,22 @@ final class AppUpdater {
         tell(c);
     }
 
+    // Whether this build may ask Android to install an update itself: its
+    // manifest names the permission. Android throws when an app without it
+    // even asks whether it may
+    static boolean installs(Context c) {
+
+        try {
+
+            String[] asked = c.getPackageManager()
+                .getPackageInfo(c.getPackageName(), PackageManager.GET_PERMISSIONS).requestedPermissions;
+
+            return asked != null && Arrays.asList(asked).contains(Manifest.permission.REQUEST_INSTALL_PACKAGES);
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            return false;
+        }
+    }
+
     static long installedCode(Context c) {
 
         try {
@@ -599,7 +618,7 @@ final class AppUpdater {
             o.put("percent", total > 0 ? (int) Math.min(100, bytes * 100 / total) : -1);
             o.put("downgrade", downgrade);
             o.put("byItself", foundByItself);
-            o.put("canInstall", c.getPackageManager().canRequestPackageInstalls());
+            o.put("installs", installs(c));
             o.put("lastCheck", prefs(c).getLong("lastCheck", 0));
 
             // Only a version newer than the one installed is offered
@@ -1031,12 +1050,41 @@ final class AppUpdater {
         }
     }
 
+    // The version found opened in the browser, which downloads it. The
+    // address is checked as for a download here, and Android takes the APK
+    // only when it is signed with the app's own key
+    private static void openInBrowser(Context app) {
+
+        Release r = found(app);
+
+        if (r == null || r.versionCode <= installedCode(app)) {
+
+            to(app, "error", "No newer version found yet, press Check now");
+            return;
+        }
+
+        try {
+
+            checked(r);
+            app.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(r.apkUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            to(app, "available", r.versionName + " opened in the browser, open the download there to update");
+        } catch (IOException | RuntimeException e) {
+            to(app, "error", "Could not open the download: " + e.getMessage());
+        }
+    }
+
     // Download & install: the APK already downloaded and checked goes to
     // the installer again, after it was turned down say, else it is
-    // downloaded first
+    // downloaded first. A build that cannot install opens it in the browser
     static void installOrDownload(Context c) {
 
         final Context app = c.getApplicationContext();
+
+        if (!installs(app)) {
+
+            MAIN.post(() -> openInBrowser(app));
+            return;
+        }
 
         if (("ready".equals(phase) || "installing".equals(phase)) && new File(dir(app), DONE).isFile()) {
 
@@ -1053,6 +1101,12 @@ final class AppUpdater {
     static void resume(Context c) {
 
         Context app = c.getApplicationContext();
+
+        // Nothing waits in a build that cannot install, whatever a test
+        // build before it left behind
+        if (!installs(app)) {
+            return;
+        }
 
         if (!prefs(app).getBoolean("pendingInstall", false)) {
 

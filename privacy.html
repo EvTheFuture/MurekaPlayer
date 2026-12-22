@@ -48,7 +48,7 @@
 <body>
 
 <h1>Privacy Policy for Mureka Player</h1>
-<p class="updated">Last updated: 16 October 2026</p>
+<p class="updated">Last updated: 22 December 2026</p>
 
 <p>
 Mureka Player is a free, open source music player for the songs on
@@ -61,11 +61,12 @@ by, or operated by Mureka.
 
 <h2>Summary</h2>
 <ul>
-    <li>No version collects anything for the developer. There are no developer servers, no analytics, no telemetry, no crash reports and no advertising.</li>
+    <li>No version collects anything for the developer. There are no analytics, no telemetry, no crash reports and no advertising. The only developer server is one with test versions of the Android app, asked only when you choose a test channel for updates.</li>
     <li>The player talks to Mureka on your behalf, with the login you already have on <code>mureka.ai</code>, the same way Mureka's own website does.</li>
     <li>What the player keeps, your song list, stored songs, ratings and settings, stays on your device.</li>
     <li>The bookmarklet loads the player's code from the internet each time it starts, see below. The add-on and the app contain all of their code.</li>
     <li>The Android app can show the player to other browsers on networks you allow, such as a car's browser on the phone's hotspot. That stays on those networks.</li>
+    <li>The Android app looks for new versions of itself on GitHub now and then, which can be turned off. Listening together uses only a relay whose address you type in yourself.</li>
 </ul>
 
 <h2>What every version does</h2>
@@ -76,7 +77,8 @@ These are made only while the player runs on <code>mureka.ai</code>, using your
 Mureka login, and only for what the player shows or what you ask it to do:
 </p>
 <ul>
-    <li><code>mureka.ai</code>: the songs in your library or of a creator you browse, song details such as lyrics, play counts and likes, and the actions you choose: like, publish, unpublish, rename, allow or disallow remixing, trim, delete, and change a cover.</li>
+    <li><code>mureka.ai</code>: the songs in your library or of a creator you browse, song details such as lyrics, play counts and likes, and the actions you choose: like, publish, unpublish, rename, allow or disallow remixing, trim, delete, change a cover, make and edit playlists, and write, answer, like or delete comments.</li>
+    <li>Creating songs: the lyrics, style, title and other choices you fill in, and a song you upload or record to remix, are sent to Mureka when you ask for it, as on Mureka's own create page. Your credits and Mureka's notifications are read to show them.</li>
     <li><code>static-cos.mureka.ai</code> and other <code>mureka.ai</code> hosts: the audio files, cover images and waveforms of those songs.</li>
     <li>A new cover you choose is uploaded to Mureka's file storage, at the address Mureka's own upload service gives for it, the way Mureka's website uploads one.</li>
     <li>When a song plays, a play is reported to Mureka, as Mureka's website does. This can be turned off in the settings.</li>
@@ -86,11 +88,12 @@ Mureka login, and only for what the player shows or what you ask it to do:
 <ul>
     <li>Your song list and the songs' details, such as title, genre, length and publish state, so the list opens at once and works offline.</li>
     <li>Stored songs, covers and waveforms, so playback works without signal.</li>
-    <li>What you add yourself: ratings, tempos, instrumental marks, saved creators, the play queue and your settings.</li>
+    <li>What you add yourself: ratings, tempos, instrumental marks, notes, sets, sound profiles, saved creators, the play queue and your settings.</li>
+    <li>Likes, new titles, remix settings and plays made without a connection, until they have been sent to Mureka.</li>
     <li>A debug log of what the player did, only while you switch it on under Developer or show a debug overlay. It also lists the requests made to Mureka, with anything that looks like a token, password or signature blanked out. It stays on the device and only leaves it if you copy or export it yourself, so look through it before you share it.</li>
 </ul>
 <p>
-None of this is sent anywhere. It is removed when you clear the site data for
+Apart from those changes waiting for Mureka, none of this is sent anywhere. It is removed when you clear the site data for
 <code>mureka.ai</code>, remove the add-on, or uninstall the app.
 </p>
 
@@ -101,6 +104,14 @@ None of this is sent anywhere. It is removed when you clear the site data for
     <li>An imported file is read on your device. Links to songs and covers in an imported file are only used when they point at <code>mureka.ai</code>.</li>
     <li>Google Drive backup is not turned on in any published version. If it is ever turned on, this policy will say so first.</li>
 </ul>
+
+<h3>The microphone</h3>
+<p>
+Used only when you ask for it, and only after the browser or Android has asked
+you: to record a song to remix, which is sent to Mureka when you create the
+remix, and to measure the delay between two speakers, which stays on the device
+and is not kept.
+</p>
 
 <h2>The browser add-on</h2>
 <ul>
@@ -134,7 +145,11 @@ None of this is sent anywhere. It is removed when you clear the site data for
     <li><strong>WireGuard.</strong> If you name a WireGuard tunnel in the settings, the app asks the WireGuard app on the phone to turn that tunnel off and on again, when the public address comes and goes or when you switch it yourself. Android asks once whether the app may control WireGuard's tunnels. Only the tunnel's name is passed, to the WireGuard app on the phone. The app reads whether a VPN is up and whether WireGuard may run in the background, to show how things stand, and nothing of it leaves the phone except to the web view.</li>
     <li><strong>Bluetooth.</strong> The names of paired Bluetooth devices are read only so you can choose which ones start or end power saving. They stay on the phone.</li>
     <li><strong>Battery, heat and hotspot.</strong> The charging state, the battery's temperature, Android's heat level and whether the hotspot is on are read on the phone, for power saving and for the badges in the web view. They go only to the web view and are not sent anywhere else.</li>
-    <li>Files you export or download are saved where you choose in Android's save dialog, or in the Downloads folder when there is no one to answer it, and only when you ask.</li>
+    <li><strong>New versions.</strong> When the app starts, at most every six hours, it asks GitHub (<code>github.com</code>, <code>api.github.com</code>) for the newest version. With the Release Candidate or Devel channel chosen it asks the developer's server <code>www.valitron.se</code> instead. Like any request, that shows the host your IP address, and nothing else about you or your songs is sent. It can be turned off under About, and starts off when the app was installed from F-Droid. A new version is only downloaded when you ask for it.</li>
+    <li><strong>Listening together.</strong> Off until you turn it on and type in the address of a relay, run by you or someone you trust. While you are in a room the relay is sent the name you chose, the playing song and the songs next in the queue (title, address and cover), the place in the song, the filters, and what you write in the chat, and passes them to the others in the room. The relay keeps the chat for as long as whoever runs it has set. The connection to the relay is not encrypted by itself, so it is meant to run inside a VPN.</li>
+    <li><strong>Https for the web view.</strong> If you set an address to fetch a certificate from, the app asks that address for it once a day. Its key is made on the phone and does not leave it, unless you bring in a key of your own.</li>
+    <li><strong>Wi-Fi.</strong> The names of nearby and saved Wi-Fi networks are read, through the hotspot helper, only to show them in the Wi-Fi panel and to switch between them. They go only to the web view.</li>
+    <li>Songs you download are saved in <code>Downloads/Mureka</code>. Files you export are saved where you choose in Android's save dialog, or in the Downloads folder when there is no one to answer it. Both only when you ask.</li>
 </ul>
 
 <h2>Children</h2>
