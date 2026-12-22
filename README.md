@@ -49,7 +49,8 @@ Mureka.
   Mureka Player" by voice. Android Auto shows apps from outside Google Play
   only after *Unknown sources* is switched on: in Android's settings, open
   Android Auto, tap the version at the bottom ten times, then the menu at the
-  top, Developer settings, Unknown sources.
+  top, Developer settings, Unknown sources. Then force stop Android Auto
+  once, or it goes on without the player.
 - Starts by itself when the device starts and after an update.
 - Tells of new versions: the settings' gear turns cyan, and About Mureka
   Player opens the download. Off by default when installed from F-Droid.

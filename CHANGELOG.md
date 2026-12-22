@@ -4,6 +4,10 @@
 
 In development.
 
+- **Android Auto: queue and repeat beside the playing song.** The queue
+  opens from its own button with the playing song marked, and picking a song
+  jumps to it. Repeat steps through all, one and off. The screen no longer
+  says "On another device" with More volume steps on. (2.1.0.3)
 - **Android Auto.** The car's screen shows Songs, Playlists, Liked and
   Queue, with covers, and plays what is picked there with the rest of its
   list after it, or a whole list shuffled. Heart and shuffle are buttons
@@ -12,7 +16,7 @@ In development.
   the music pauses when the car disconnects. Only Android Auto and Google's
   assistant can read the lists, so a car on Bluetooth alone works as before.
   Android Auto needs Unknown sources switched on in its developer settings.
-  Not tried in a car yet. (2.1.0.2)
+  (2.1.0.2)
 - **The add-on names the data it sends to Mureka.** Firefox lists, as the
   add-on is installed or updated, that comments, plays, likes, song changes,
   uploads and recordings are sent. They go to Mureka only, as before. The

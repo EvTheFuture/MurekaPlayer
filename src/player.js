@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.2";
+    const VERSION = "2.1.0.3";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();

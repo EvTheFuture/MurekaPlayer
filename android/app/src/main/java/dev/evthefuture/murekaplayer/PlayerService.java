@@ -49,6 +49,7 @@ import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioPlaybackConfiguration;
 import android.media.AudioTrack;
+import android.media.MediaDescription;
 import android.media.MediaMetadata;
 import android.media.VolumeProvider;
 import android.media.session.MediaSession;
@@ -443,6 +444,24 @@ public class PlayerService extends Service implements Hub.Listener {
                     Hub.command("like", null);
                 } else if (AUTO_SHUFFLE.equals(action)) {
                     Hub.command("shuffle", null);
+                } else if (AUTO_REPEAT.equals(action)) {
+                    Hub.command("repeat", null);
+                }
+            }
+
+            // A song picked in the queue beside the playing song
+            @Override
+            public void onSkipToQueueItem(long id) {
+
+                Hub.note("Media", "Media session: queue item " + id);
+
+                for (MediaSession.QueueItem q : autoQueue) {
+
+                    if (q.getQueueId() == id && q.getDescription().getMediaId() != null) {
+
+                        autoPlay("play", q.getDescription().getMediaId());
+                        return;
+                    }
                 }
             }
 
@@ -742,7 +761,10 @@ public class PlayerService extends Service implements Hub.Listener {
 
     private void applyVolumeKeys() {
 
-        if (!SysVolume.buttonsOn()) {
+        // Not with Android Auto, which takes a volume of the session's own
+        // for music played on another device, and says so on the screen.
+        // The car has its own volume there
+        if (!SysVolume.buttonsOn() || AutoCar.connected()) {
 
             if (keysProvider != null) {
 
@@ -1061,6 +1083,7 @@ public class PlayerService extends Service implements Hub.Listener {
         instance = null;
         AutoService.sessionEnded();
         autoWork.shutdownNow();
+        autoQueueWork.shutdownNow();
 
         if (hotspotWatcher != null) {
 
@@ -1121,6 +1144,7 @@ public class PlayerService extends Service implements Hub.Listener {
     static final String AUTO_NOTHING = "nothing";
     private static final String AUTO_LIKE = "like";
     private static final String AUTO_SHUFFLE = "shuffle";
+    private static final String AUTO_REPEAT = "repeat";
 
     // How long a word about something that did not work is shown in the car
     private static final long AUTO_SAY_MS = 6000;
@@ -1133,7 +1157,19 @@ public class PlayerService extends Service implements Hub.Listener {
     private long lastPositionAt = 0;
     private boolean liked = false;
     private boolean shuffled = false;
+    private String repeats = "none";
     private boolean signedOut = false;
+
+    // The queue handed to the car, what the player's went by then, and what
+    // it goes by now. Read at most this often, and no longer than this
+    private static final long AUTO_QUEUE_EVERY_MS = 2000;
+    private static final int AUTO_QUEUE_MAX = 100;
+    private final ExecutorService autoQueueWork = Executors.newSingleThreadExecutor();
+    private List<MediaSession.QueueItem> autoQueue = new ArrayList<>();
+    private String autoQueueSig = "";
+    private String autoQueueNow = "";
+    private long autoQueueAt = 0;
+    private boolean autoQueueGoing = false;
 
     // A car's screen came or went, see AutoCar. Main thread
     static void autoChanged(boolean connected) {
@@ -1154,7 +1190,99 @@ public class PlayerService extends Service implements Hub.Listener {
             Hub.command("pause", null);
         }
 
+        // Only for the car, a Bluetooth stereo is not to get a queue
+        if (!connected) {
+
+            s.autoQueueSig = "";
+            s.autoQueue = new ArrayList<>();
+            s.session.setQueue(null);
+        }
+
+        s.applyVolumeKeys();
         s.sendPlaybackState(s.positionNow());
+        s.followQueue();
+    }
+
+    // The queue from the playing song on, for the button beside it on the
+    // car's screen, read again when the player's changed. Main thread
+    private void followQueue() {
+
+        if (destroyed || autoQueueGoing || !AutoCar.connected() || !Hub.running() || title.isEmpty()
+            || autoQueueNow.equals(autoQueueSig)) {
+            return;
+        }
+
+        long wait = autoQueueAt + AUTO_QUEUE_EVERY_MS - SystemClock.elapsedRealtime();
+
+        autoQueueGoing = true;
+        main.postDelayed(() -> {
+
+            if (destroyed) {
+                return;
+            }
+
+            autoQueueSig = autoQueueNow;
+            autoQueueAt = SystemClock.elapsedRealtime();
+
+            autoQueueWork.execute(() -> {
+
+                final JSONObject got = AutoLists.list(getApplicationContext(), "queue");
+
+                main.post(() -> {
+
+                    autoQueueGoing = false;
+                    takeQueue(got);
+                    followQueue();
+                });
+            });
+        }, Math.max(0, wait));
+    }
+
+    private void takeQueue(JSONObject got) {
+
+        JSONArray rows = got == null || got.optBoolean("old", false) ? null : got.optJSONArray("items");
+
+        if (destroyed || rows == null || !AutoCar.connected()) {
+            return;
+        }
+
+        List<MediaSession.QueueItem> items = new ArrayList<>();
+
+        for (int i = 0; i < rows.length() && items.size() < AUTO_QUEUE_MAX; i++) {
+
+            JSONObject o = rows.optJSONObject(i);
+
+            if (o == null) {
+                continue;
+            }
+
+            items.add(new MediaSession.QueueItem(new MediaDescription.Builder()
+                .setMediaId(o.optString("id", ""))
+                .setTitle(o.optString("title", ""))
+                .setSubtitle(o.optString("sub", ""))
+                .setIconUri(AutoCovers.uriOf(this, o.optString("cover", "")))
+                .build(), i));
+        }
+
+        autoQueue = items;
+        session.setQueueTitle("Queue");
+        session.setQueue(items);
+        sendPlaybackState(positionNow());
+    }
+
+    // The playing song's place in the queue handed over, for its mark
+    private long autoQueueItem() {
+
+        for (MediaSession.QueueItem q : autoQueue) {
+
+            String id = q.getDescription().getMediaId();
+
+            if (id != null && !songId.isEmpty() && id.endsWith("/" + songId)) {
+                return q.getQueueId();
+            }
+        }
+
+        return MediaSession.QueueItem.UNKNOWN_ID;
     }
 
     // Where the song is by now, moved on from the last word of it
@@ -1259,6 +1387,14 @@ public class PlayerService extends Service implements Hub.Listener {
                 liked ? R.drawable.ic_auto_heart : R.drawable.ic_auto_heart_off).build());
             b.addCustomAction(new PlaybackState.CustomAction.Builder(AUTO_SHUFFLE, shuffled ? "Shuffle off" : "Shuffle on",
                 shuffled ? R.drawable.ic_auto_shuffle : R.drawable.ic_auto_shuffle_off).build());
+
+            boolean one = "one".equals(repeats);
+            boolean all = "all".equals(repeats);
+
+            b.addCustomAction(new PlaybackState.CustomAction.Builder(AUTO_REPEAT,
+                one ? "Repeat one" : (all ? "Repeat all" : "Repeat off"),
+                one ? R.drawable.ic_auto_repeat_one : (all ? R.drawable.ic_auto_repeat : R.drawable.ic_auto_repeat_off)).build());
+            b.setActiveQueueItemId(autoQueueItem());
         }
 
         if (!autoText.isEmpty()) {
@@ -1287,6 +1423,8 @@ public class PlayerService extends Service implements Hub.Listener {
 
         liked = s.optBoolean("liked", false);
         shuffled = s.optBoolean("shuffle", false);
+        repeats = s.optString("repeat", "none");
+        autoQueueNow = s.optString("queueSig", "");
         signedOut = "no".equals(s.optString("signedIn", "unknown"));
         artOnResume = s.optBoolean("artOnResume", false);
         artOnConnect = s.optBoolean("artOnConnect", false);
@@ -1375,6 +1513,7 @@ public class PlayerService extends Service implements Hub.Listener {
         // The state after the song, so a car hears of a new song first and
         // then that it plays, from its start
         sendPlaybackState(positionMs);
+        followQueue();
 
         // A sound stopping right after this app's own play or pause is
         // most likely its own, so no buttons are taken back for it
@@ -2319,7 +2458,8 @@ public class PlayerService extends Service implements Hub.Listener {
     private void putPlaybackState(int state, long positionMs) {
 
         PlaybackState.Builder b = new PlaybackState.Builder()
-            .setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
+            .setActions((AutoCar.connected() ? PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM : 0)
+                | PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE
                 | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP
                 | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS
                 | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_PLAY_FROM_MEDIA_ID
