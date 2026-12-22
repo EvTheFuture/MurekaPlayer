@@ -939,6 +939,26 @@ final class PlayerWeb {
         }
 
         // What the web view is reachable at right now, for the settings panel
+        // A song downloaded, in Downloads/Mureka where the Files app finds
+        // it, with no question asked, the way the extension saves them.
+        // The page hands it over in pieces, a song is megabytes: begun,
+        // written piece by piece, and ended. The id, or -1 refused
+        @JavascriptInterface
+        public int saveSongStart(String name) {
+            return onMureka ? SongSave.start(appContext, name) : -1;
+        }
+
+        @JavascriptInterface
+        public boolean saveSongChunk(int id, String base64) {
+            return onMureka && SongSave.chunk(id, base64);
+        }
+
+        // Done well kept, else what was written is taken away again
+        @JavascriptInterface
+        public String saveSongEnd(int id, boolean ok) {
+            return onMureka ? SongSave.end(appContext, id, ok) : "";
+        }
+
         // A file the player built, saved where the user says or, with the
         // app off screen, in Downloads
         @JavascriptInterface

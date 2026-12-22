@@ -4,6 +4,15 @@
 
 In development.
 
+- **Downloaded songs are saved in the Android app.** A download in the
+  app went the browser's way, a download link, which Android's web view
+  does nothing with: no file was made, and the player still said it was
+  saved. Songs now go through the app into Downloads/Mureka, where the
+  Files app and music apps find them, with no question asked, the way
+  the extension saves them. A song kept for offline play is saved from
+  that copy, so it works without a connection too. Each download is in
+  the debug log, and a song that did not come whole is not left behind.
+  (2.0.1.456)
 - **More volume steps even with a compressor in the sound profile.** The
   player's own share of the level, what lies between two of Android's
   steps, was put on the song before the sound profile, so a profile with

@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.0.1.455";
+    const VERSION = "2.0.1.456";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -13778,9 +13778,127 @@
 
         if (isExtensionHost()) {
             downloadViaExtension(items);
+        } else if (appSavesSongs()) {
+            downloadViaApp(items);
         } else {
             downloadViaBrowser(items);
         }
+    }
+
+    // The Android app's own way to save a song. Its web view does nothing
+    // with a download link, so the browser's way saved nothing there while
+    // the player said it had
+    function appSavesSongs() {
+        return isApkHost() && window.MurekaHost && typeof window.MurekaHost.saveSongStart === "function";
+    }
+
+    // A piece of a song as base64, a multiple of three bytes so the pieces
+    // join into the whole song
+    const APP_SAVE_PIECE = 3 * 256 * 1024;
+
+    function pieceBase64(blob) {
+
+        return new Promise(function (ok, fail) {
+
+            const reader = new FileReader();
+
+            reader.onload = function () {
+
+                const text = String(reader.result || "");
+
+                ok(text.slice(text.indexOf(",") + 1));
+            };
+            reader.onerror = function () {
+                fail(reader.error || new Error("not read"));
+            };
+            reader.readAsDataURL(blob);
+        });
+    }
+
+    // The song as kept for offline play, else from Mureka
+    async function songForSaving(url) {
+
+        try {
+
+            const store = await openStore(AUDIO_CACHE);
+            const kept = store ? await store.match(url) : null;
+
+            if (kept) {
+                return { blob: await kept.blob(), from: "the stored copy" };
+            }
+        } catch (e) {
+            // Not stored or no store, Mureka has it
+        }
+
+        const res = await murekaFetch(url);
+
+        if (!res.ok) {
+            throw new Error("HTTP " + res.status);
+        }
+
+        return { blob: await res.blob(), from: "Mureka" };
+    }
+
+    // Through the app into Downloads/Mureka, one song after another
+    async function downloadViaApp(items) {
+
+        let ok = 0;
+        let fail = 0;
+        let where = "";
+
+        showToast(items.length === 1 ? "Saving the song" : "Saving " + items.length + " songs", "wait");
+
+        for (const item of items) {
+
+            const name = item.filename.replace(/^Mureka\//, "");
+            let id = -1;
+
+            try {
+
+                const song = await songForSaving(item.url);
+
+                id = window.MurekaHost.saveSongStart(name);
+
+                if (typeof id !== "number" || id < 0) {
+                    throw new Error("the app did not take it");
+                }
+
+                for (let at = 0; at < song.blob.size; at += APP_SAVE_PIECE) {
+
+                    const piece = await pieceBase64(song.blob.slice(at, at + APP_SAVE_PIECE));
+
+                    if (!window.MurekaHost.saveSongChunk(id, piece)) {
+                        throw new Error("writing failed");
+                    }
+                }
+
+                const saved = String(window.MurekaHost.saveSongEnd(id, true) || "");
+
+                id = -1;
+
+                if (!saved) {
+                    throw new Error("not kept");
+                }
+
+                where = saved;
+                ok += 1;
+                dbgLog("Download", name + " from " + song.from + ", " + Math.round(song.blob.size / 1024) + " kB");
+            } catch (e) {
+
+                if (id >= 0) {
+                    window.MurekaHost.saveSongEnd(id, false);
+                }
+
+                fail += 1;
+                dbgLog("Download", name + " not saved: " + errText(e));
+            }
+        }
+
+        const text = ok === 1 && !fail ? "Saved in " + where
+            : "Saved " + ok + " in Downloads/Mureka" + (fail ? ", " + fail + " failed" : "");
+
+        setStatus(text);
+        showToast(text, ok > 0 && !fail);
     }
 
     // Extension path, relay to the content script, which saves into the Mureka
