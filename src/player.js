@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.4";
+    const VERSION = "2.1.0.5";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -7555,11 +7555,27 @@
         saveSets();
     }
 
-    // A set's songs in the order the list shows them. A set still worked
-    // on, newest first, so new versions come on top and a folded set shows
-    // the latest. A done set, the kept and best rated first, then the other
-    // kept ones and then the rest, newest first
+    // A set's songs in the order the list shows them: the published ones on
+    // top, the latest published first, then the drafts
     function setOrder(members) {
+
+        const isOut = function (x) {
+            return x.publish_state === 1;
+        };
+        const out = members.filter(isOut).sort(function (a, b) {
+            return publishedAt(b) - publishedAt(a) || byNewest(a, b);
+        });
+
+        return out.concat(setDrafts(members.filter(function (x) {
+            return !isOut(x);
+        })));
+    }
+
+    // The songs of a set not published, in their order. A set still worked
+    // on, newest first, so new versions come on top of the older ones. A
+    // done set, the kept and best rated first, then the other kept ones and
+    // then the rest, newest first
+    function setDrafts(members) {
 
         const m = members.length > 0 ? songSetOf.get(String(members[0].song_id)) : null;
         const set = m ? songSets.get(m.set) : null;
@@ -7832,7 +7848,7 @@
     }
 
     // A list with the songs of each set brought together where its first
-    // song is, the best rated first, then the rest newest first. In the
+    // song is, in the set's own order, the published ones on top. In the
     // Mureka order the first is the newest, so a set sits where its latest
     // version was made. A set with one song in the list stays as it is
     function groupSets(list) {
@@ -14870,6 +14886,11 @@
         song.publish_state = publish ? 1 : 2;
         song.publish_at = publish ? Math.floor(Date.now() / 1000) : 0;
         noteChangedHere(song);
+
+        // Its place in its set changes, in the web view's lists as well. The
+        // queue already made keeps its order, or songs just heard would come
+        // again after the playing one
+        songDataStamp += 1;
         renderList();
         publishHostSoon();
         setStatus((publish ? "Publishing: " : "Unpublishing: ") + name);
@@ -14922,6 +14943,7 @@
 
                 song.publish_state = before;
                 song.publish_at = beforeAt;
+                songDataStamp += 1;
                 renderList();
                 publishHostSoon();
                 setStatus((publish ? "Not published: " : "Not unpublished: ") + name);

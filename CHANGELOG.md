@@ -4,6 +4,10 @@
 
 In development.
 
+- **Published songs on top of their set.** In the lists, the Sets view and
+  when a set is played, a set's published songs come first, the latest
+  published on top, then the drafts in the order they had. Publishing a song
+  moves it up at once, taking it off moves it back. (2.1.0.5)
 - **Android Auto: more lists, its own second line, lyrics and night mode.**
   The Queue tab became Browse: Queue, Newest, Top rated, Genres and Moods,
   and a genre or a mood can be asked for by voice. The line under the title
