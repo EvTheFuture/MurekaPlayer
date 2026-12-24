@@ -4,6 +4,15 @@
 
 In development.
 
+- **The waveform in step with the sound on an iPhone or iPad again.** The
+  play head ran ahead of the sound by half a second or more. Neither
+  Safari's clock for the song nor the sound engine's tells how late the
+  sound comes, so it is now measured: a moment after a song starts, and now
+  and then after, what the engine plays is looked for in the song's own
+  file, and the play head is set to the place found. The next start expects
+  the same delay, so it is in step from the beginning, and is measured
+  again. The debug log tells what was found, and Measure where the sound is
+  among the iPhone sound tests turns it off. (2.1.0.6)
 - **Published songs on top of their set.** In the lists, the Sets view and
   when a set is played, a set's published songs come first, the latest
   published on top, then the drafts in the order they had. Publishing a song
