@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.6";
+    const VERSION = "2.1.0.7";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -4897,6 +4897,10 @@
             iosSettle: true,
             iosStillAfter: true,
             iosHearCheck: true,
+
+            // How much later than the player reckons the sound is heard on
+            // an iPhone or iPad, set by ear, in ms
+            iosHearAdjust: 0,
             iosAmbientStart: true,
             iosRestSec: 1,
             smartEnabled: true,
@@ -5190,6 +5194,7 @@
                     iosSettle: parsed.iosSettle !== false,
                     iosStillAfter: parsed.iosStillAfter !== false,
                     iosHearCheck: parsed.iosHearCheck !== false,
+                    iosHearAdjust: Math.max(-1000, Math.min(2000, Math.round(Number(parsed.iosHearAdjust)) || 0)),
                     iosAmbientStart: parsed.iosAmbientStart !== false,
                     iosRestSec: iosRestClean(parsed.iosRestSec),
                     smartEnabled: parsed.smartEnabled !== false,
@@ -43545,6 +43550,11 @@
     // sound profile, reaches the speaker that much later, Bluetooth more so,
     // as far as the engine tells. 0 when it plays on its own
     function heardLag() {
+        return heardLagTold() + hearAdjust();
+    }
+
+    // What the engine and Safari tell of it
+    function heardLagTold() {
 
         let ctx = null;
         const byEngine = engineMark !== null;
@@ -43581,7 +43591,7 @@
     // fifth of a second or so, and the play head was that far ahead
     function freshLag() {
 
-        // Measured, everything on the way into the engine is in it already
+        // Set by Safari's clock, all of the start's delay is in it already
         if (seekedThisLoad || !engineMark || engineMark.checked || !iosGain || !iosCtx || iosCtx.state !== "running") {
             return 0;
         }
@@ -43701,7 +43711,7 @@
 
     // from: where the song is, when better known than Safari's clock for it.
     // start: the song starts or plays on now, so the play head stands still
-    // for as long as the sound was measured to come late the last time
+    // for as long as the sound came late the last time
     function markEngineClock(from, start) {
 
         engineMark = null;
@@ -43713,7 +43723,7 @@
 
         pauseHold = null;
         engineMark = { el: audio, song: typeof from === "number" ? from : audio.currentTime, engine: iosCtx.currentTime,
-            page: performance.now(), lead: 0, floor: 0, checked: false, misses: 0 };
+            page: performance.now(), lead: 0, floor: 0, checked: false };
 
         if (start === true && hearLead !== null && hearCheckOn()) {
 
@@ -43797,296 +43807,108 @@
         return Math.max(m.floor, at);
     }
 
-    // ---- Where the sound really is, on an iPhone or iPad
+    // ---- The delay to the ear on an iPhone or iPad
 
-    // How late a song is heard once it goes through the sound engine is
-    // told by neither clock: Safari's for the song nor the engine's, and it
-    // changed with Safari itself. So it is measured. What the engine plays
-    // is looked for in the song's own file, both at a low rate, and the
-    // play head is set to the place found. Only a clear find counts: the
-    // sound has to fit one place well and no other nearly as well, or
-    // nothing is changed and it is tried again a moment later.
+    // How late the sound is heard after the engine took it in is not told:
+    // Safari gives the engine's output a few ms, with Bluetooth headphones
+    // too. Its clock for the song does allow for the headphones. It falls
+    // behind in the first second and a half of a start, more with
+    // headphones than without, and by the same each time. So once it has
+    // settled the play head is put where that clock is, and glides on with
+    // the engine's clock from there, which is steadier.
     //
-    // How far the play head was ahead of the sound the last time, null
-    // until measured. The next start expects the same and is measured anew
+    // How far the play head, by the engine, was ahead of Safari's clock the
+    // last time, null until seen. The next start expects the same. Kept
+    // across visits
+    const HEAR_LEAD_KEY = "mureka_hear_lead";
     let hearLead = null;
     let hearNextAt = 0;
     let hearBusy = false;
 
-    // The playing song's sound at the low rate: {id, data}
-    let hearRef = null;
+    try {
 
-    const HEAR_RATE = 8000;
-    const HEAR_COARSE = 4;
+        const kept = parseFloat(localStorage.getItem(HEAR_LEAD_KEY));
 
-    // First as the engine's long look is filled after the start, then once
-    // more, then now and then, or soon again when nothing clear was found
-    const HEAR_FIRST_MS = 1600;
-    const HEAR_SECOND_MS = 8000;
-    const HEAR_LATER_MS = 60000;
-    const HEAR_RETRY_MS = 4000;
-    const HEAR_MISSES = 3;
+        if (kept >= 0 && kept < 1.5) {
+            hearLead = kept;
+        }
+    } catch (e) {
+        // None kept
+    }
 
-    // The engine takes the sound in portions, so several looks a little
-    // apart, of which the latest behind is what is heard
+    // The clock has settled this long after a start, looked at again a
+    // while later, then now and then, as headphones may come and go
+    const HEAR_FIRST_MS = 2000;
+    const HEAR_SECOND_MS = 6000;
+    const HEAR_LATER_MS = 20000;
+
+    // Safari's clock moves in steps, so several looks a little apart, of
+    // which the nearest to the engine's is a step just taken
     const HEAR_LOOKS = 8;
     const HEAR_LOOK_MS = 110;
-
-    // How far the sound may be behind the play head, and ahead of it
-    const HEAR_BEHIND_SEC = 2.6;
-    const HEAR_AHEAD_SEC = 0.6;
-    const HEAR_LEAST_SEC = 0.03;
+    const HEAR_LEAST_SEC = 0.04;
 
     function hearCheckOn() {
         return settings.iosHearCheck !== false && isIosLike();
     }
 
-    // A sound at a lower rate, each new sample the mean of those it covers
-    function hearDown(data, rate, to) {
-
-        const step = rate / to;
-        const out = new Float32Array(Math.floor(data.length / step));
-
-        for (let i = 0; i < out.length; i++) {
-
-            const a = Math.floor(i * step);
-            const b = Math.max(a + 1, Math.min(data.length, Math.floor((i + 1) * step)));
-            let sum = 0;
-
-            for (let j = a; j < b; j++) {
-                sum += data[j];
-            }
-
-            out[i] = sum / (b - a);
-        }
-
-        return out;
-    }
-
-    // How well the look fits the song at each place from first to last, 1
-    // for the same sound whatever its level: {best, at, second}, second the
-    // best fit away from the best place
-    function hearFit(look, ref, first, last, apart) {
-
-        const from = Math.max(0, first);
-        const to = Math.min(ref.length - look.length, last);
-
-        if (to < from) {
-            return null;
-        }
-
-        const n = look.length;
-        const fits = new Float32Array(to - from + 1);
-        let own = 0;
-        let there = 0;
-
-        for (let i = 0; i < n; i++) {
-
-            own += look[i] * look[i];
-            there += ref[from + i] * ref[from + i];
-        }
-
-        let best = -1;
-        let at = from;
-
-        for (let p = from; p <= to; p++) {
-
-            let sum = 0;
-
-            for (let i = 0; i < n; i++) {
-                sum += look[i] * ref[p + i];
-            }
-
-            const fit = own > 0 && there > 0.000001 ? sum / Math.sqrt(own * there) : 0;
-
-            fits[p - from] = fit;
-
-            if (fit > best) {
-
-                best = fit;
-                at = p;
-            }
-
-            there += (ref[p + n] || 0) * (ref[p + n] || 0) - ref[p] * ref[p];
-        }
-
-        let second = -1;
-
-        for (let p = from; p <= to; p++) {
-
-            if (Math.abs(p - at) > apart && fits[p - from] > second) {
-                second = fits[p - from];
-            }
-        }
-
-        return { best: best, at: at, second: second };
-    }
-
-    // The place of a look's end in the song in seconds, null with no clear
-    // one. ref: {fine, coarse}, near: where it is looked for, first to last
-    // in seconds for the look's end
-    function hearPlace(look, ref, first, last) {
-
-        const coarse = hearDown(look, HEAR_COARSE, 1);
-        const rate = HEAR_RATE / HEAR_COARSE;
-        const c = hearFit(coarse, ref.coarse, Math.floor(first * rate) - coarse.length, Math.ceil(last * rate) - coarse.length,
-            Math.round(rate * 0.03));
-
-        if (!c || c.best < 0.7 || c.second > c.best - 0.08) {
-            return null;
-        }
-
-        const f = hearFit(look, ref.fine, (c.at - 2) * HEAR_COARSE, (c.at + 2) * HEAR_COARSE, 0);
-
-        return f && f.best >= 0.7 ? { at: (f.at + look.length) / HEAR_RATE, fit: f.best } : null;
-    }
-
-    // The playing song's file at the low rate, from its stored copy
-    async function hearSong(song) {
-
-        const id = String(song.song_id);
-
-        if (hearRef && hearRef.id === id) {
-            return hearRef;
-        }
-
-        hearRef = null;
-
-        const link = songUrl(song);
-        const Off = window.OfflineAudioContext || window.webkitOfflineAudioContext;
-
-        if (!link || !Off) {
-            return null;
-        }
-
-        const hit = await (await openStore(AUDIO_CACHE)).match(link, { ignoreVary: true });
-
-        if (!hit) {
-            return null;
-        }
-
-        const buffer = await trimDecode(new Off(1, 1, HEAR_RATE), await hit.arrayBuffer());
-        const fine = new Float32Array(buffer.length);
-
-        for (let c = 0; c < buffer.numberOfChannels; c++) {
-
-            const data = buffer.getChannelData(c);
-
-            for (let i = 0; i < fine.length; i++) {
-                fine[i] += data[i] / buffer.numberOfChannels;
-            }
-        }
-
-        const at = buffer.sampleRate === HEAR_RATE ? fine : hearDown(fine, buffer.sampleRate, HEAR_RATE);
-
-        hearRef = { id: id, fine: at, coarse: hearDown(at, HEAR_COARSE, 1) };
-
-        return hearRef;
+    // How much later the sound is heard than all of that says, set by ear,
+    // in seconds
+    function hearAdjust() {
+        return isIosLike() ? (Number(settings.iosHearAdjust) || 0) / 1000 : 0;
     }
 
     // Looked at once a second while a song plays, see watchIosEngine
     function hearCheckSoon() {
 
-        if (hearBusy || !hearCheckOn() || !engineMark || !crackleNode || !iosGain || !iosCtx || iosCtx.state !== "running"
-            || !currentSong || document.hidden || iosAnewHolding || performance.now() < hearNextAt
-            || performance.now() < engineMark.page + HEAR_FIRST_MS && !engineMark.checked) {
+        if (hearBusy || !hearCheckOn() || !engineMark || !iosGain || !iosCtx || iosCtx.state !== "running"
+            || !currentSong || iosAnewHolding || performance.now() < hearNextAt) {
             return;
         }
 
         hearBusy = true;
-        hearCheck(currentSong, engineMark).catch(function (e) {
-
-            hearNextAt = performance.now() + HEAR_LATER_MS;
-            dbgLog("Audio", "where the sound is could not be measured, " + errText(e));
+        hearCheck(engineMark).catch(function (e) {
+            dbgLog("Audio", "the play head could not be set by Safari's clock, " + errText(e));
         }).then(function () {
             hearBusy = false;
         });
     }
 
-    async function hearCheck(song, mark) {
+    async function hearCheck(mark) {
 
-        const looks = [];
-        const buf = new Float32Array(crackleNode.fftSize);
-        const same = function () {
-            return engineMark === mark && audio === mark.el && !audio.paused && !audio.seeking && currentSong
-                && currentSong.song_id === song.song_id && iosCtx && iosCtx.state === "running" && crackleNode;
-        };
-
-        hearNextAt = performance.now() + HEAR_RETRY_MS;
+        let ahead = Infinity;
 
         for (let i = 0; i < HEAR_LOOKS; i++) {
 
-            if (!same()) {
+            if (engineMark !== mark || !audio || audio !== mark.el || audio.paused || audio.seeking || audio.readyState < 3
+                || !iosCtx || iosCtx.state !== "running") {
                 return;
             }
 
-            crackleNode.getFloatTimeDomainData(buf);
-
             const head = songClockAt();
-            const own = audio.currentTime;
-            let sum = 0;
 
-            for (let j = 0; j < buf.length; j += 8) {
-                sum += buf[j] * buf[j];
+            // Going by the song's clock again, or marked anew meanwhile
+            if (engineMark !== mark) {
+                return;
             }
 
-            // Too quiet to tell anything by
-            if (Math.sqrt(sum * 8 / buf.length) >= 0.01) {
-                looks.push({ head: head, own: own, sound: hearDown(buf, iosCtx.sampleRate, HEAR_RATE) });
-            }
-
+            ahead = Math.min(ahead, head - audio.currentTime);
             await new Promise(function (done) {
                 setTimeout(done, HEAR_LOOK_MS);
             });
         }
 
-        const ref = looks.length >= HEAR_LOOKS / 2 ? await hearSong(song) : null;
-
-        if (!ref || !same()) {
+        if (engineMark !== mark) {
             return;
         }
 
-        // The first and the last looked for far and wide, the others near
-        // the first. The two have to agree
-        const ends = [0, looks.length - 1].map(function (i) {
-
-            const p = hearPlace(looks[i].sound, ref, looks[i].head - HEAR_BEHIND_SEC, looks[i].head + HEAR_AHEAD_SEC);
-
-            return p ? { lead: looks[i].head - p.at, own: looks[i].own - p.at, fit: p.fit } : null;
-        });
-
-        if (!ends[0] || !ends[1] || Math.abs(ends[0].lead - ends[1].lead) > 0.25) {
-
-            // A song that is the same over and over never fits one place
-            mark.misses += 1;
-
-            if (mark.misses >= HEAR_MISSES) {
-                hearNextAt = performance.now() + HEAR_LATER_MS;
-            }
-
-            dbgLog("Audio", "where the sound is could not be told at " + dbgNum(looks[0].head) + ", the sound fits "
-                + (ends[0] && ends[1] ? "two places" : "no one place clearly") + ", tried again later");
-            return;
-        }
-
-        const found = [ends[0], ends[1]];
-
-        for (let i = 1; i < looks.length - 1; i++) {
-
-            const near = looks[i].head - ends[0].lead;
-            const p = hearPlace(looks[i].sound, ref, near - 0.3, near + 0.3);
-
-            if (p) {
-                found.push({ lead: looks[i].head - p.at, own: looks[i].own - p.at, fit: p.fit });
-            }
-        }
-
-        found.sort(function (a, b) {
-            return b.lead - a.lead;
-        });
-
-        const lead = found[0].lead;
         const first = !mark.checked;
+
+        // Safari's clock has the way out in it, which is taken off the
+        // engine's again as the play head is shown
+        mark.checked = true;
+
+        const lead = ahead - (heardLag() - hearAdjust());
         const moved = Math.abs(lead) >= HEAR_LEAST_SEC;
 
         if (moved) {
@@ -44096,20 +43918,25 @@
             mark.floor = 0;
         }
 
-        mark.checked = true;
-        hearLead = Math.abs(mark.lead) >= HEAR_LEAST_SEC ? mark.lead : 0;
         hearNextAt = performance.now() + (first ? HEAR_SECOND_MS : HEAR_LATER_MS);
 
+        const was = hearLead;
+
+        hearLead = Math.max(0, Math.min(1.5, mark.lead));
+
+        if (was === null || Math.abs(was - hearLead) >= 0.02) {
+
+            try {
+                localStorage.setItem(HEAR_LEAD_KEY, hearLead.toFixed(3));
+            } catch (e) {
+                // Kept for this visit only
+            }
+        }
+
         if (first || moved) {
-
-            const ms = function (v) {
-                return Math.round(v * 1000) + " ms";
-            };
-
-            dbgLog("Audio", "the sound in the engine measured in " + found.length + " looks, fit " + found[0].fit.toFixed(2)
-                + ": the play head was " + ms(lead) + " ahead of it, Safari's clock for the song " + ms(found[0].own)
-                + ", between looks " + ms(lead - found[found.length - 1].lead) + (moved ? ", the play head set to it" : "")
-                + ", the sound comes " + ms(mark.lead) + " late after a start");
+            dbgLog("Audio", "the play head was " + Math.round(lead * 1000) + " ms ahead of Safari's clock for the song"
+                + (moved ? ", set to it" : "") + ", " + Math.round(mark.lead * 1000) + " ms behind the engine's in all"
+                + (hearAdjust() !== 0 ? ", and " + Math.round(hearAdjust() * 1000) + " ms by ear" : ""));
         }
 
         if (moved && !isSeeking) {
@@ -44386,8 +44213,8 @@
         const fromBlob = String(audio ? audio.src : "").indexOf("blob:") === 0;
         const fromLink = !fromBlob && !copy && /^https?:/i.test(String(audio ? audio.src : ""));
 
-        // Loaded again also where the measured place and Safari's clock are
-        // one, so each play starts the same way and is as late as the last
+        // Loaded again also where the play head and Safari's clock are one,
+        // so each play starts the same way and is as late as the last
         if ((Math.abs(hold) < 0.05 && !(held && held.measured)) || !iosGain || !audio || !audio.paused || audio.ended || (!fromBlob && !copy && !fromLink)) {
             return;
         }
@@ -63375,6 +63202,19 @@
 
         mobilePage.appendChild(makeLabel("Waveform"));
         mobilePage.appendChild(withHint(waveRow, "The seek bar shows the song's waveform instead of a plain line."));
+
+        // Only there is the delay to the ear not told
+        if (isIosLike()) {
+            mobilePage.appendChild(withHint(makeStepperRow("Sound heard later, ms",
+                function () { return Number(settings.iosHearAdjust) || 0; },
+                function (v) {
+
+                    settings.iosHearAdjust = Math.round(v);
+                    dbgLog("Audio", "sound heard later by ear: " + settings.iosHearAdjust + " ms");
+                    updateSeekDisplay();
+                }, -1000, 2000, 50), "If the play head passes a place before it is heard, raise this until the two meet. If the sound comes first, lower it, below 0 too. Headphones and the speaker may need different values."));
+        }
+
         mobileWave.slice(0, 4).concat(mobileWavePages, mobileWave.slice(4), [mobileWaveLook], mobileWaveProgress, [mobileWaveReset]).forEach(function (el) {
             mobilePage.appendChild(el);
         });
@@ -64862,7 +64702,7 @@
             iosRow("iosAmbientStart", "Mix with other apps until the first play", "As the player opens, Safari is told the page's sound mixes with other apps, and it becomes music at the first play. Off, it is music from the start, never changed under a running sound engine. Takes effect when the player is opened again.");
             iosRow("iosStillAfter", "Stop a new song once it has started", "A new song, once it has started, is stopped as long as the engine's rest is set and played on from where it started, as Song still 1 s does, silent until then and at full level at once, so a song that starts with a bang keeps it. Only with the page in view: out of view, with the screen locked say, the engine rests before the new song instead, as it did before. In view the engine does not rest before a new song, the stop after its start takes its place; Song still ended the crackle where the rest before the song did not always.");
 
-            iosRow("iosHearCheck", "Measure where the sound is", "A moment after a song starts, and now and then after, what the sound engine plays is looked for in the song's own file, and the play head and the waveform are set to the place found. Off, they go by the engine's clock alone.");
+            iosRow("iosHearCheck", "Waveform by Safari's clock", "A moment after a song starts, and now and then after, the play head and the waveform are put where Safari's clock for the song is, which allows for headphones. Off, they go by the sound engine's clock alone.");
 
             // Taps for while it crackles, each one part of what a pause and
             // play does, to learn which part ends it
