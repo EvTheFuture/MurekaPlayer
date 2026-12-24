@@ -10,8 +10,8 @@ In development.
   allows for them, so a moment after a song starts, and now and then after,
   the play head is put where that clock is. The next start expects the same
   delay. In 2.1.0.6 it was set by the sound measured inside the sound
-  engine, which has no part of the headphones' delay. Sound heard later, on
-  the Waveform settings page, moves the waveform by ear for what is left.
+  engine, which has no part of the headphones' delay. Sound heard later, under
+  Waveform on the Mobile player settings page, sets what is left by ear.
   (2.1.0.7)
 - **Published songs on top of their set.** In the lists, the Sets view and
   when a set is played, a set's published songs come first, the latest
