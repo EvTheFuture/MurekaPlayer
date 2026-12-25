@@ -872,6 +872,28 @@ public class PlayerService extends Service implements Hub.Listener {
         }
     }
 
+    // Whether the app's own VPN is to hold the public address: all the time
+    // or only while the hotspot is on, and never while a Bluetooth device
+    // set to have WireGuard on is connected
+    private boolean publicWanted() {
+
+        if (!WebViewSettings.vpnEnabled(this) || BtTunnel.keepsOn()) {
+            return false;
+        }
+
+        String ap = apState.isEmpty() ? Hotspot.liveState(this) : apState;
+
+        return !WebViewSettings.vpnHotspotOnly(this) || "on".equals(ap);
+    }
+
+    // Whether the public address is due and not up yet, and can come. Main
+    // thread only
+    static boolean publicComing() {
+
+        return instance != null && !WebViewSettings.vpnExternal(instance) && CarVpn.activeAddress() == null
+            && instance.publicWanted() && VpnService.prepare(instance) == null;
+    }
+
     // Bring the name and the VPN in line with the settings. Only what
     // changed is restarted
     private void applySettings() {
@@ -912,7 +934,7 @@ public class PlayerService extends Service implements Hub.Listener {
         // The public address, all the time or only while the hotspot is on
         boolean hotspotOnly = WebViewSettings.vpnHotspotOnly(this);
         String ap = apState.isEmpty() ? Hotspot.liveState(this) : apState;
-        boolean wanted = WebViewSettings.vpnEnabled(this) && (!hotspotOnly || "on".equals(ap));
+        boolean wanted = publicWanted();
 
         if (hotspotOnly && WebViewSettings.vpnEnabled(this)) {
             Hub.note("WireGuard", "the hotspot is " + (ap.isEmpty() ? "unknown" : ap) + ", the public address is "
@@ -939,10 +961,16 @@ public class PlayerService extends Service implements Hub.Listener {
         } else if (CarVpn.activeAddress() != null) {
 
             // Gone, so the WireGuard tunnel comes back
-            Hub.note("WireGuard", hotspotOnly ? "the hotspot is off, the public address goes"
+            Hub.note("WireGuard", BtTunnel.keepsOn() ? "the public address goes, for a Bluetooth device"
+                : hotspotOnly ? "the hotspot is off, the public address goes"
                 : "the public address is switched off");
             startCarVpn(CarVpn.ACTION_STOP);
             WireGuard.upSoon(this);
+        } else if (WebViewSettings.vpnEnabled(this) && BtTunnel.keepsOn()) {
+
+            if (!CarVpn.BT_WAIT.equals(CarVpn.status())) {
+                CarVpn.setStatus(CarVpn.BT_WAIT);
+            }
         } else if (WebViewSettings.vpnEnabled(this) && hotspotOnly) {
 
             if (!"waiting for the hotspot".equals(CarVpn.status())) {

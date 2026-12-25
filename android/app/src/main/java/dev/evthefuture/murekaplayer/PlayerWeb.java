@@ -774,6 +774,11 @@ final class PlayerWeb {
             // the background work's settings: a countdown or the quiet follows
             ChargeWatch.settingsChanged(key);
 
+            // WireGuard for each Bluetooth device, one connected now follows
+            if (WebViewSettings.WG_BT.equals(key) || WebViewSettings.WG_TUNNEL.equals(key)) {
+                BtTunnel.settingsChanged(appContext);
+            }
+
             // Turning the hotspot off, or how: a wait for browsers follows it
             if (WebViewSettings.UNPLUG_HOTSPOT.equals(key) || WebViewSettings.BT_HOTSPOT.equals(key)
                 || WebViewSettings.HOTSPOT_OFF_MODE.equals(key)) {
@@ -1788,6 +1793,7 @@ final class PlayerWeb {
                 o.put("wg", WireGuard.status(appContext));
                 o.put("wgLast", WireGuard.last());
                 o.put("wgUp", WireGuard.tunnelUp(appContext));
+                o.put("wgBt", BtTunnel.asked());
                 o.put("carUrl", publicAddr != null ? "http://" + publicAddr + ":" + PlayerService.PORT : "");
                 o.put("name", name);
                 o.put("localUrl", "http://" + name + ":" + PlayerService.PORT);

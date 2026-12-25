@@ -65,7 +65,8 @@ Mureka.
   when the device goes on battery or a Bluetooth device disconnects, and
   switch the phone's hotspot with a small helper of its own (experimental).
 - A WireGuard tunnel can be handed over to and from the public address as
-  the hotspot goes on and off.
+  the hotspot goes on and off, and set on or off for each Bluetooth device
+  while it is connected.
 
 How the app is built and signed is described in
 [android/README.md](android/README.md).

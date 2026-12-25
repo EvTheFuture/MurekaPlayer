@@ -182,6 +182,7 @@ final class ChargeWatch {
         MAIN.removeCallbacks(BT_AWAY);
         btAwayPending = false;
         stopHotspotWait();
+        BtTunnel.stop();
         BtWatch.stop();
 
         if (receiver != null && ctx != null) {
@@ -209,6 +210,7 @@ final class ChargeWatch {
 
             BtWatch.start(ctx, ChargeWatch::bluetoothChanged, () -> {
 
+                BtTunnel.ready(ctx);
                 btHere = BtWatch.anyConnected(WebViewSettings.btDevices(ctx));
                 Hub.note("Power", btHere ? "a chosen Bluetooth device is connected" : "no chosen Bluetooth device is connected");
             });
@@ -352,6 +354,9 @@ final class ChargeWatch {
             return;
         }
 
+        // WireGuard for each device looks at its own devices
+        BtTunnel.changed();
+
         boolean here = BtWatch.anyConnected(WebViewSettings.btDevices(ctx));
 
         if (here == btHere) {
@@ -411,6 +416,7 @@ final class ChargeWatch {
     // countdown, and one already running for it is stopped
     static void holdBluetooth() {
 
+        BtTunnel.hold();
         MAIN.post(() -> {
 
             btHoldUntil = System.currentTimeMillis() + BT_RECONNECT_HOLD_MS;

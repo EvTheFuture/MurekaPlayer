@@ -4,6 +4,13 @@
 
 In development.
 
+- **WireGuard for each Bluetooth device.** In the Android app, under
+  Connections, each paired Bluetooth device can have the WireGuard tunnel on
+  or off while it is connected. Default, as every device is from the start,
+  leaves the tunnel to the settings above. On keeps the public address away
+  meanwhile, as Android runs one VPN at a time, and Off keeps the tunnel off
+  when the public address goes. 15 seconds after the device has gone the
+  tunnel is put back to what the settings would have it. (2.1.0.14)
 - **The waveform no longer touches the sound on an iPhone or iPad.** A song
   stopped for a second and played on as it is was what ended the crackle.
   To have the waveform in step, the song was since loaded again there, once

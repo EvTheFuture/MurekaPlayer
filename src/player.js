@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.13";
+    const VERSION = "2.1.0.14";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -64404,6 +64404,135 @@
                     window.MurekaHost.wireGuard(on ? "1" : "0");
                 }
             });
+            // WireGuard on or off while a paired Bluetooth device is
+            // connected, or as the settings say. One row for each device,
+            // kept as devices come and go
+            const wgBtBox = document.createElement("div");
+            const wgBtAskRow = document.createElement("div");
+            const wgBtNote = makeHint("");
+            const wgBtRows = {};
+
+            wgBtBox.classList.add("mp-col12");
+            wgBtAskRow.classList.add("mp-row6");
+            wgBtAskRow.appendChild(makeButton("Allow Bluetooth access", "#333", "#fff", function () {
+
+                if (window.MurekaHost.askBluetooth && window.MurekaHost.askBluetooth()) {
+                    showToast("Android asks for the Nearby devices permission", true);
+                } else {
+                    showToast("Open the player on the Android device to allow Bluetooth access", false);
+                }
+            }));
+
+            // The choices made, on or off by the device's address
+            const wgBtChoices = function () {
+
+                const out = {};
+
+                String(window.MurekaHost.getPref("wgBtDevices", "") || "").split(",").forEach(function (one) {
+
+                    const at = one.indexOf("=");
+
+                    if (at > 0) {
+                        out[one.slice(0, at)] = one.slice(at + 1);
+                    }
+                });
+
+                return out;
+            };
+
+            const makeWgBtRow = function (address) {
+
+                return makeDropRow(address, [
+                    { label: "Default", value: "" },
+                    { label: "On", value: "on" },
+                    { label: "Off", value: "off" }
+                ], function () { return wgBtChoices()[address] || ""; }, function (v) {
+
+                    const all = wgBtChoices();
+
+                    delete all[address];
+
+                    if (v) {
+                        all[address] = v;
+                    }
+
+                    window.MurekaHost.setPref("wgBtDevices", Object.keys(all).map(function (a) {
+                        return a + "=" + all[a];
+                    }).join(","));
+                    dbgLog("WireGuard", "a Bluetooth device now has it " + (v || "as the settings say"));
+                });
+            };
+
+            const paintWgBt = function () {
+
+                let info = {};
+
+                try {
+                    info = JSON.parse(window.MurekaHost.btDevices ? window.MurekaHost.btDevices() || "{}" : "{}");
+                } catch (e) {
+                    info = {};
+                }
+
+                const devices = (Array.isArray(info.devices) ? info.devices : []).filter(function (d) {
+                    return d && typeof d.address === "string" && d.address;
+                });
+                const named = !!window.MurekaHost.getPref("wgTunnel", "");
+
+                wgBtAskRow.style.display = named && info.permission === false ? "flex" : "none";
+
+                if (!named) {
+                    wgBtNote.textContent = "Type the WireGuard tunnel's name above first.";
+                } else if (info.permission === false) {
+                    wgBtNote.textContent = "The player needs the Nearby devices permission to see which Bluetooth devices are paired and connected.";
+                } else if (info.available === false) {
+                    wgBtNote.textContent = "The Android device has no Bluetooth.";
+                } else if (info.enabled === false) {
+                    wgBtNote.textContent = "Bluetooth is off. The devices show once it is on.";
+                } else if (devices.length === 0) {
+                    wgBtNote.textContent = "No paired Bluetooth devices.";
+                } else {
+                    wgBtNote.textContent = "What WireGuard does while the device is connected. Default changes nothing, the tunnel follows the settings above. On turns it on, and the public address stays away meanwhile, as Android runs one VPN at a time. Off turns it off, and it stays off when the public address goes. A while after the device has gone, the settings above count again. With several connected, Off counts before On.";
+                }
+
+                const shown = named ? devices.map(function (d) {
+                    return d.address;
+                }) : [];
+
+                devices.forEach(function (d) {
+
+                    if (!named) {
+                        return;
+                    }
+
+                    if (!wgBtRows[d.address]) {
+                        wgBtRows[d.address] = makeWgBtRow(d.address);
+                    }
+
+                    const row = wgBtRows[d.address];
+                    const text = String(d.name || d.address) + (d.connected ? ", connected" : "");
+
+                    if (row.firstChild.textContent !== text) {
+                        row.firstChild.textContent = text;
+                    }
+
+                    // Not under the finger, a list open is left alone
+                    if (document.activeElement !== row.__select) {
+                        row.__paint();
+                    }
+                });
+
+                // The rows in the order the app lists them, touched only
+                // when a device was paired or forgotten
+                if (wgBtBox.dataset.shown !== shown.join(",")) {
+
+                    wgBtBox.dataset.shown = shown.join(",");
+                    wgBtBox.textContent = "";
+                    shown.forEach(function (a) {
+                        wgBtBox.appendChild(wgBtRows[a]);
+                    });
+                }
+            };
+
             // Android starts WireGuard's tunnel from the background only
             // when its battery use is Unrestricted. Android asks that only
             // for the app itself, so WireGuard's own settings are opened
@@ -64554,7 +64683,9 @@
                 } else if (wgWords[st.wg]) {
                     lines.push(["WireGuard", wgUpWord + ", " + wgWords[st.wg]]);
                 } else if (st.wg === "ready") {
-                    lines.push(["WireGuard", wgUpWord + (st.wgUp === true ? "" : ", comes back on when the public address goes")]);
+                    lines.push(["WireGuard", wgUpWord + (st.wgBt === "on" || st.wgBt === "off"
+                        ? ", set to " + st.wgBt + " for a Bluetooth device connected"
+                        : st.wgUp === true ? "" : ", comes back on when the public address goes")]);
                 }
 
                 if (st.wg === "ready" && st.wgLast) {
@@ -64639,6 +64770,7 @@
                 }
                 paintBattery();
                 paintWgFree();
+                paintWgBt();
                 updateToggleButton(vpnRow.querySelector("button"), vpnGet());
                 updateToggleButton(externalRow.querySelector("button"), externalGet());
                 updateToggleButton(hotspotOnlyRow.querySelector("button"), hotspotOnlyGet());
@@ -64821,6 +64953,10 @@
             connPage.appendChild(withHint(wgRow, "When the public address goes, this WireGuard tunnel is turned on again, and off before it comes. WireGuard needs Allow remote control apps switched on, in its advanced settings, and Android asks once whether this app may control tunnels."));
             connPage.appendChild(withHint(hotspotNowRow, "Switches the Android device's hotspot now, with the helper under Charger and power. Browsers on the hotspot lose the web view when it goes off."));
             connPage.appendChild(withHint(wgTestRow, "Switches the tunnel now, as the hand over does. On takes Android's one VPN from the public address. Browsers that came through the one going off lose the web view."));
+            connPage.appendChild(makeSubLabel("WireGuard for each Bluetooth device"));
+            connPage.appendChild(wgBtAskRow);
+            connPage.appendChild(wgBtBox);
+            connPage.appendChild(wgBtNote);
             connPage.appendChild(withHint(wgFreeRow, "Android lets WireGuard start its tunnel from the background only when its battery use is Unrestricted. Open settings shows WireGuard's app info, set it under Battery."));
             connPage.appendChild(withHint(wgAwakeRow, "A sleeping Android device stops sending WireGuard's keepalives, the mobile network then forgets it after a minute or two, and the web view cannot reach it through the tunnel until it wakes. On, the Android device stays awake while WireGuard holds the tunnel. It costs some battery, only while the tunnel is WireGuard's."));
             // What is pinged and how the phone is kept awake for it only on

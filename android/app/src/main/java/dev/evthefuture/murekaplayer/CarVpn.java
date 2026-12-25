@@ -51,6 +51,9 @@ public class CarVpn extends VpnService {
     // What the VPN is doing, for the notification and the settings panel
     private static volatile String status = "off";
 
+    // Down as long as a Bluetooth device has WireGuard on
+    static final String BT_WAIT = "waiting, WireGuard is on for a Bluetooth device";
+
     // The address the VPN holds right now, null when it is down
     private static volatile String active = null;
 
@@ -185,8 +188,13 @@ public class CarVpn extends VpnService {
     }
 
     // What it is when down by choice: waiting for the hotspot when it only
-    // runs while the hotspot is on, else off
+    // runs while the hotspot is on, else off. A Bluetooth device keeping
+    // WireGuard on comes before the hotspot
     static String idleStatus(Context c) {
+
+        if (WebViewSettings.vpnEnabled(c) && BtTunnel.keepsOn()) {
+            return BT_WAIT;
+        }
 
         return WebViewSettings.vpnEnabled(c) && WebViewSettings.vpnHotspotOnly(c)
             ? "waiting for the hotspot" : "off";

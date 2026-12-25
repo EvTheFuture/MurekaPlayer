@@ -67,6 +67,9 @@ final class WireGuard {
     // started on top of it
     private static volatile boolean downBusy = false;
 
+    // The tunnel asked for and not up yet, so it can still be called off
+    private static volatile boolean upBusy = false;
+
     // The phone kept awake for a hand over. With the screen off the CPU
     // sleeps, and the waits between the steps, here and in WireGuard,
     // stood still until the screen came on again. Let go when the hand
@@ -514,6 +517,7 @@ final class WireGuard {
             wakeScreen(app);
             quiet();
             say(app, "Restarting WireGuard, the pinged host did not answer", "wait");
+            upBusy = true;
             send(app, false);
             MAIN.postDelayed(() -> {
 
@@ -608,6 +612,7 @@ final class WireGuard {
         }
 
         downBusy = true;
+        upBusy = false;
         MAIN.removeCallbacksAndMessages(null);
         stayAwake(app);
         wakeScreen(app);
@@ -643,9 +648,15 @@ final class WireGuard {
             return;
         }
 
+        // A Bluetooth device set to have it off is connected
+        if (BtTunnel.leaveDown()) {
+            return;
+        }
+
         // A hand over asked for again replaces one still waiting
         MAIN.removeCallbacksAndMessages(null);
         downBusy = false;
+        upBusy = true;
         stayAwake(app);
         wakeScreen(app);
         quiet();
@@ -676,8 +687,18 @@ final class WireGuard {
             return;
         }
 
+        BtTunnel.byHand(up);
+        turn(app, up);
+    }
+
+    // The tunnel on or off now, by hand or for a Bluetooth device
+    static void turn(Context c, boolean up) {
+
+        final Context app = c.getApplicationContext();
+
         MAIN.removeCallbacksAndMessages(null);
         downBusy = false;
+        upBusy = up;
         stayAwake(app);
         wakeScreen(app);
         quiet();
@@ -769,12 +790,14 @@ final class WireGuard {
         // Said every time, a hand over that does not happen must say why
         if (!installed(c)) {
 
+            upBusy = false;
             tell(c, "WireGuard is not installed, " + tunnel + " was not turned " + (up ? "on" : "off"), false);
             return;
         }
 
         if (!allowed(c)) {
 
+            upBusy = false;
             tell(c, "WireGuard not turned " + (up ? "on" : "off")
                 + ", the app may not control its tunnels, type the tunnel's name again in the settings to be asked", false);
             return;
@@ -803,6 +826,7 @@ final class WireGuard {
             Hub.note("WireGuard", last);
         } catch (RuntimeException e) {
 
+            upBusy = false;
             tell(c, "Could not ask WireGuard: " + e.getMessage(), false);
             return;
         }
@@ -818,11 +842,14 @@ final class WireGuard {
 
             // The public address came back meanwhile, the hotspot is on again
             if (CarVpn.activeAddress() != null) {
+
+                upBusy = false;
                 return;
             }
 
             if (vpnUp(c)) {
 
+                upBusy = false;
                 tell(c, "WireGuard turned " + tunnel + " on" + (tried > 0 ? ", on try " + (tried + 1) : ""), true);
                 letSleep();
                 keepReachable(c);
@@ -831,6 +858,7 @@ final class WireGuard {
 
             if (held) {
 
+                upBusy = false;
                 letSleep();
                 tell(c, "WireGuard did not turn " + tunnel + " on, Android does not let it start in the background."
                     + " Set WireGuard's battery use to Unrestricted, under Connections", false);
@@ -844,6 +872,7 @@ final class WireGuard {
                 return;
             }
 
+            upBusy = false;
             letSleep();
             tell(c, "WireGuard did not turn " + tunnel + " on after " + (tried + 1) + " tries. Check that Allow"
                 + " remote control apps is on in WireGuard, that the name is the same as there, and that"
@@ -857,6 +886,16 @@ final class WireGuard {
     // a VPN up while the public address is not is taken to be WireGuard's
     static boolean tunnelUp(Context c) {
         return installed(c) && CarVpn.activeAddress() == null && vpnUp(c);
+    }
+
+    // On its way down, for the public address to come after it
+    static boolean goingDown() {
+        return downBusy;
+    }
+
+    // The tunnel up, or asked for and on its way
+    static boolean upOrComing(Context c) {
+        return upBusy || tunnelUp(c);
     }
 
     private static boolean vpnUp(Context c) {

@@ -46,6 +46,13 @@ final class WebViewSettings {
     static final String VPN_HOTSPOT_ONLY = "vpnHotspotOnly";
     static final String WG_TUNNEL = "wgTunnel";
 
+    // WireGuard on or off while a Bluetooth device is connected, each as
+    // its address, = and on or off, with commas. A device not there changes
+    // nothing. What the tunnel is to go back to once the device has gone is
+    // the app's own note, not a setting
+    static final String WG_BT = "wgBtDevices";
+    static final String WG_BT_OWED = "wgBtOwed";
+
     // The phone kept awake while WireGuard holds the tunnel, so its
     // keepalives go out with the screen off too. Off unless switched on
     static final String WG_AWAKE = "wgKeepAwake";
@@ -122,6 +129,10 @@ final class WebViewSettings {
 
     // Up to 32 Bluetooth addresses, upper case, separated by commas
     private static final String BT_LIST = "([0-9A-F]{2}(:[0-9A-F]{2}){5})(,[0-9A-F]{2}(:[0-9A-F]{2}){5}){0,31}";
+
+    // The same with =on or =off after each
+    private static final String BT_CHOICES = "([0-9A-F]{2}(:[0-9A-F]{2}){5}=(on|off))"
+        + "(,[0-9A-F]{2}(:[0-9A-F]{2}){5}=(on|off)){0,31}";
 
     // Settings no longer used. The hotspot helper uses the phone's own
     // hotspot name and password, so the ones typed for Shizuku are removed
@@ -313,6 +324,23 @@ final class WebViewSettings {
         return out;
     }
 
+    // The Bluetooth devices WireGuard is on or off for, by address
+    static java.util.Map<String, String> wgBtDevices(Context c) {
+
+        java.util.Map<String, String> out = new java.util.HashMap<>();
+
+        for (String one : prefs(c).getString(WG_BT, "").split(",")) {
+
+            int at = one.indexOf('=');
+
+            if (at > 0) {
+                out.put(one.substring(0, at), one.substring(at + 1));
+            }
+        }
+
+        return out;
+    }
+
     // Seconds to wait after the charger is pulled out, or the last device
     // has gone, by the key of either, 60 unless changed
     static int grace(Context c, String key) {
@@ -337,6 +365,18 @@ final class WebViewSettings {
             v = v.toUpperCase(java.util.Locale.ROOT).replace(" ", "");
 
             if (!v.isEmpty() && !v.matches(BT_LIST)) {
+                return false;
+            }
+
+            prefs(c).edit().putString(key, v).apply();
+
+            return true;
+        }
+
+        // WireGuard for each Bluetooth device, may be none too
+        if (WG_BT.equals(key)) {
+
+            if (!v.isEmpty() && !v.matches(BT_CHOICES)) {
                 return false;
             }
 
