@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.14";
+    const VERSION = "2.1.0.15";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -4903,6 +4903,8 @@
             iosHearCheck: true,
             iosNewEngine: true,
             iosNoEngine: false,
+            iosOutputFix: true,
+            iosEngineGap: 10,
             iosPlayOnReload: false,
 
             // How much later than the player reckons the sound is heard on
@@ -5203,6 +5205,8 @@
                     iosHearCheck: parsed.iosHearCheck !== false,
                     iosNewEngine: parsed.iosNewEngine !== false,
                     iosNoEngine: parsed.iosNoEngine === true,
+                    iosOutputFix: parsed.iosOutputFix !== false,
+                    iosEngineGap: iosGapSec(parsed.iosEngineGap),
                     iosPlayOnReload: parsed.iosPlayOnReload === true,
                     iosHearAdjust: Math.max(-1000, Math.min(2000, Math.round(Number(parsed.iosHearAdjust)) || 0)),
                     iosAmbientStart: parsed.iosAmbientStart !== false,
@@ -23352,6 +23356,14 @@
             }
         });
 
+        // Safari's word that the sound goes to AirPlay or came back
+        audioOn("webkitcurrentplaybacktargetiswirelesschanged", function () {
+
+            dbgLog("Audio", "Safari says the sound " + (iosAirPlayNow() ? "goes to AirPlay" : "is not on AirPlay"));
+            iosAirPlayLook();
+        });
+        audioOn("playing", iosAirPlayLook);
+
         // Music from the first play on, however the play came about
         audioOn("play", function () {
             iosSessionPlayback();
@@ -27047,8 +27059,9 @@
         const Ctx = window.AudioContext || window.webkitAudioContext;
 
         // Left out, no engine runs at all, as one running keeps the buffer
-        // small for every sound on the page
-        if (!iosCtx && Ctx && !iosEngineOff()) {
+        // small for every sound on the page. Nor in the gap after one was
+        // closed, a tap after it makes the next
+        if (!iosCtx && Ctx && !iosEngineOff() && !iosGapOn()) {
 
             try {
 
@@ -27057,7 +27070,9 @@
                 // on an iPhone in 2.1.0.10. Any moment the device is busy
                 // the sound may be late and crackle
                 iosCtx = new Ctx();
+                iosCtxMadeAt = Date.now();
                 iosCtx.addEventListener("statechange", iosCtxStateChanged);
+                iosWatchOutputs();
             } catch (e) {
                 iosCtx = null;
             }
@@ -27104,6 +27119,7 @@
     function iosCtxStateChanged() {
 
         dbgLog("Audio", "sound engine " + iosCtx.state);
+        iosRateFrom = null;
 
         if (iosCtx.state === "interrupted" && iosGain) {
             iosEngineHurt("it was interrupted", false);
@@ -27150,6 +27166,7 @@
 
             const source = iosCtx.createMediaElementSource(audio);
 
+            iosEngineAirPlay = iosAirPlayNow();
             iosGain = iosCtx.createGain();
             source.connect(iosGain);
 
@@ -27190,16 +27207,6 @@
                 iosWatchTimer = setInterval(watchIosEngine, IOS_WATCH_MS);
             }
 
-            // Headphones connected or gone, the delay to the ear may change
-            if (navigator.mediaDevices && navigator.mediaDevices.addEventListener && !outputWatched) {
-
-                outputWatched = true;
-                navigator.mediaDevices.addEventListener("devicechange", function () {
-
-                    dbgLog("Audio", "an output came or went");
-                    setTimeout(noteHeardLag, 1000);
-                });
-            }
         } catch (e) {
 
             dbgLog("Audio", "no gain for fades: " + errText(e));
@@ -27401,18 +27408,24 @@
         if (iosGain) {
 
             const g = iosGain.gain;
+            const ctx = iosCtx;
             let done = false;
 
             const ramp = function () {
 
-                if (done || !iosGain) {
+                if (done) {
                     return;
                 }
 
                 done = true;
-                iosCtx.removeEventListener("statechange", whenRunning);
+                ctx.removeEventListener("statechange", whenRunning);
 
-                const t = iosCtx.currentTime;
+                // Closed meanwhile, the song plays on without it
+                if (ctx !== iosCtx || !iosGain) {
+                    return;
+                }
+
+                const t = ctx.currentTime;
 
                 g.cancelScheduledValues(t);
                 g.setValueAtTime(0, t);
@@ -27421,7 +27434,7 @@
             };
             const whenRunning = function () {
 
-                if (iosCtx.state === "running") {
+                if (ctx.state === "running" || ctx !== iosCtx) {
                     ramp();
                 }
             };
@@ -27945,13 +27958,19 @@
 
             dbgLog("Audio", "sound engine still " + iosCtx.state + ", stopped and started again");
 
+            const ctx = iosCtx;
             const again = function () {
-                return iosCtx.resume();
+                return ctx.resume();
             };
 
             // Stopping the engine may pause the song with it, then the song
             // is played on, as no one asked for that pause
             const playOn = function () {
+
+                // Closed meanwhile, what closed it plays the song on
+                if (ctx !== iosCtx) {
+                    return;
+                }
 
                 dbgLog("Audio", "sound engine " + iosCtx.state + " after the restart, song " + (audio.paused ? "paused" : "playing"));
 
@@ -27961,7 +27980,7 @@
             };
 
             Promise.resolve().then(function () {
-                return iosCtx.suspend();
+                return ctx.suspend();
             }).then(again, again).then(playOn, playOn);
 
             setTimeout(function () {
@@ -28116,6 +28135,8 @@
     let iosSessionSeen = "";
 
     function watchIosEngine() {
+
+        iosRateLook();
 
         if (navigator.audioSession && navigator.audioSession.type !== iosSessionSeen) {
 
@@ -28293,7 +28314,7 @@
             return;
         }
 
-        dbgLog("Audio", "test: a new sound engine and song element, the song goes on");
+        dbgLog("Audio", "test: the sound engine closed and a new song element, the song goes on");
         userPaused = true;
         audio.pause();
         iosEngineDead = true;
@@ -28572,12 +28593,13 @@
                         iosAnewHolding = false;
                     }, false);
                 };
+                const ctx = iosCtx;
                 const resume = function () {
-                    return iosCtx.resume();
+                    return ctx.resume();
                 };
 
                 Promise.resolve().then(function () {
-                    return iosCtx.suspend();
+                    return ctx.suspend();
                 }).then(resume, resume).then(again, again);
             }, IOS_ANEW_CHECK_MS);
         };
@@ -28884,12 +28906,17 @@
             dbgLog("Audio", why + ", stopped and started again");
             iosEngineHurt("it stood still and was started again", true);
 
+            const ctx = iosCtx;
             const again = function () {
-                return iosCtx.resume();
+                return ctx.resume();
             };
             // Running again, the play head counts on with the engine from
             // here, not from a clock that stood still meanwhile
             const told = function () {
+
+                if (ctx !== iosCtx || !audio) {
+                    return;
+                }
 
                 dbgLog("Audio", "sound engine " + iosCtx.state + " after the restart, song " + (audio.paused ? "paused" : "playing"));
 
@@ -28901,7 +28928,7 @@
             };
 
             Promise.resolve().then(function () {
-                return iosCtx.suspend();
+                return ctx.suspend();
             }).then(again, again).then(told, told);
             return;
         }
@@ -28947,8 +28974,8 @@
         iosNewAtTap = iosNewAtTap || atTap;
     }
 
-    // As Play is pressed on a paused song. True when a new engine is made
-    // with it
+    // As Play is pressed on a paused song. True when the engine is closed
+    // with it, a new one comes after the gap
     function iosNewEngineAtPlay() {
 
         if (!iosGain || !currentSong || settings.iosNewEngine === false || document.hidden || !inTap()) {
@@ -28970,7 +28997,7 @@
             return false;
         }
 
-        dbgLog("Audio", "a new sound engine is made with this play, as " + iosNewWhy);
+        dbgLog("Audio", "the sound engine is closed with this play, as " + iosNewWhy);
         iosEngineDead = true;
         return true;
     }
@@ -28990,7 +29017,7 @@
                 return;
             }
 
-            dbgLog("Audio", "a new sound engine is made with this tap, as " + iosNewWhy);
+            dbgLog("Audio", "the sound engine is closed with this tap, as " + iosNewWhy);
             userPaused = true;
             audio.pause();
             iosEngineDead = true;
@@ -29006,6 +29033,107 @@
     // A new engine and a new element in place of the silent ones, during a
     // tap, the song loaded again at the place it was. An element passed to
     // an engine once stays with it, so the element is new as well
+    // Safari keeps the sample rate of its output for as long as any sound
+    // engine lives. With the song moved to AirPlay, 44100 Hz against the
+    // 48000 Hz the engine was made for, the sound buzzed, and a new engine
+    // made as the old one closed was made for the old rate again. Only a
+    // time with no engine at all ended it, heard on an iPhone at 2.1.0.14.
+    // So an engine closed is followed by a gap in which none is made and
+    // the song plays on alone, without fades. The first tap after the gap
+    // makes the next engine. How long it has to be is not known, so it can
+    // be set among the iPhone sound tests
+    const IOS_GAPS = [10, 3, 1];
+
+    // Safari may never say an engine it interrupted is closed
+    const IOS_CLOSE_MAX_MS = 5000;
+    let iosGapUntil = 0;
+    let iosGapToken = 0;
+
+    // The element a rebuild made, whose first play Safari may refuse
+    let iosAloneEl = null;
+
+    function iosGapSec(v) {
+        return IOS_GAPS.indexOf(Number(v)) >= 0 ? Number(v) : IOS_GAPS[0];
+    }
+
+    function iosGapOn() {
+        return Date.now() < iosGapUntil;
+    }
+
+    // The player's sound engine closed, and any other the page has open and
+    // is not using, and the gap counted from when they are
+    function closeIosEngines() {
+
+        const open = [];
+
+        if (iosCtx) {
+
+            iosCtx.removeEventListener("statechange", iosCtxStateChanged);
+            open.push(iosCtx);
+        }
+
+        // The web view's trimmer previews and the volume test's beep keep
+        // theirs for the next time
+        if (rtrim.ctx) {
+
+            open.push(rtrim.ctx);
+            rtrim.ctx = null;
+        }
+
+        if (hostBeepCtx) {
+
+            open.push(hostBeepCtx);
+            hostBeepCtx = null;
+        }
+
+        if (trimCtx) {
+            dbgLog("Audio", "the trimmer's sound engine is open and stays, the output may keep its rate");
+        }
+
+        iosCtx = null;
+        iosGain = null;
+        iosMeter = null;
+        crackleNode = null;
+        crackleBuf = null;
+        iosRateReset();
+
+        if (open.length === 0) {
+            return;
+        }
+
+        const token = iosGapToken += 1;
+        const from = Date.now();
+        const gap = iosGapSec(settings.iosEngineGap);
+        const closed = Promise.all(open.map(function (ctx) {
+
+            try {
+                return Promise.resolve(ctx.close()).catch(function () {});
+            } catch (e) {
+                return null;
+            }
+        })).then(function () {
+            return "closed after " + (Date.now() - from) + " ms";
+        });
+
+        // None is made while they close, however long that takes
+        iosGapUntil = Infinity;
+
+        Promise.race([closed, sleep(IOS_CLOSE_MAX_MS).then(function () {
+            return "not told closed in " + (IOS_CLOSE_MAX_MS / 1000) + " s";
+        })]).then(function (how) {
+
+            if (token !== iosGapToken) {
+                return;
+            }
+
+            iosGapUntil = Date.now() + gap * 1000;
+            dbgLog("Audio", (open.length > 1 ? open.length + " sound engines " : "the sound engine ") + how + ", none for "
+                + gap + " s, then a tap makes a new one");
+        });
+    }
+
+    // The song goes on in a new element, the old one stays tied to the
+    // engine it went through, and no engine for the gap
     function rebuildIosAudio() {
 
         const old = audio;
@@ -29018,23 +29146,11 @@
         iosNewAtTap = false;
         iosQuickPlayAt = 0;
         iosWatchReset();
-        dbgLog("Audio", "a new sound engine and audio element, the song goes on at " + dbgNum(at));
-
-        if (iosCtx) {
-
-            try {
-                iosCtx.removeEventListener("statechange", iosCtxStateChanged);
-                iosCtx.close();
-            } catch (e) {
-                // Gone already
-            }
-        }
-
-        iosCtx = null;
-        iosGain = null;
-        iosMeter = null;
-        crackleNode = null;
-        crackleBuf = null;
+        dbgLog("Audio", "a new audio element without a sound engine, the song goes on at " + dbgNum(at));
+        closeIosEngines();
+        iosAnewHolding = false;
+        iosAnewPre = false;
+        clearTimeout(iosAnewPreTimer);
         audio = null;
 
         if (old) {
@@ -29050,13 +29166,239 @@
         }
 
         ensureAudio();
-        wakeIosCtx();
+        iosAloneEl = audio;
 
         if (src) {
 
             pendingSeek = at;
             audio.src = src;
         }
+    }
+
+    // The output changing under the sound engine: Safari tells it in one of
+    // two ways, or not at all, and then the engine's clock may. Which of
+    // them does is not known yet, so each is in the debug log
+    const IOS_OUT_SETTLE_MS = 1500;
+    const IOS_OUT_YOUNG_MS = 2000;
+    let iosOutWhy = "";
+    let iosOutByAirPlay = false;
+    let iosOutTimer = 0;
+    let iosCtxMadeAt = 0;
+
+    // Whether the sound went to AirPlay as the engine got the song
+    let iosEngineAirPlay = false;
+
+    function iosAirPlayNow() {
+        return !!(audio && audio.webkitCurrentPlaybackTargetIsWireless);
+    }
+
+    function iosWatchOutputs() {
+
+        if (outputWatched || !navigator.mediaDevices || !navigator.mediaDevices.addEventListener) {
+            return;
+        }
+
+        outputWatched = true;
+        navigator.mediaDevices.addEventListener("devicechange", function () {
+
+            dbgLog("Audio", "an output came or went");
+
+            // Headphones connected or gone, the delay to the ear may change
+            setTimeout(noteHeardLag, 1000);
+
+            // One told as the engine is made would close it again and again
+            if (iosCtx && Date.now() - iosCtxMadeAt > IOS_OUT_YOUNG_MS) {
+                iosOutputChanged("an output came or went", false);
+            }
+        });
+    }
+
+    // The song's element told of AirPlay, or plays again after it may have
+    function iosAirPlayLook() {
+
+        if (iosGain && audio && !audio.paused && iosAirPlayNow() !== iosEngineAirPlay) {
+            iosOutputChanged(iosAirPlayNow() ? "the sound moved to AirPlay" : "the sound came back from AirPlay", true);
+        }
+    }
+
+    function iosOutputChanged(why, byAirPlay) {
+
+        if (!isIosLike() || settings.iosOutputFix === false) {
+            return;
+        }
+
+        iosOutWhy = why;
+        iosOutByAirPlay = byAirPlay;
+        clearTimeout(iosOutTimer);
+        iosOutTimer = setTimeout(iosOutputLook, IOS_OUT_SETTLE_MS);
+    }
+
+    // A song on its way in, or stopped for a moment by the player itself. A
+    // song paused by a press is neither
+    function iosMidChange() {
+
+        if (!audio || (audio.paused && userPaused && !iosSettleWaiting)) {
+            return false;
+        }
+
+        return switchingTrack || iosAnewHolding || iosSettleWaiting || heldReleasing || audio.seeking;
+    }
+
+    // Once the output has settled. Out of view it waits, as Safari may
+    // refuse a new element's play there, and so it does while a song is
+    // changing or the trimmer has an engine of its own open
+    function iosOutputLook() {
+
+        clearTimeout(iosOutTimer);
+
+        if (!iosOutWhy || document.hidden) {
+            return;
+        }
+
+        if (!iosCtx || (iosOutByAirPlay && iosAirPlayNow() === iosEngineAirPlay)) {
+
+            iosOutWhy = "";
+            return;
+        }
+
+        if (trimCtx || iosMidChange()) {
+
+            iosOutTimer = setTimeout(iosOutputLook, 500);
+            return;
+        }
+
+        iosPlayAlone(iosOutWhy);
+    }
+
+    document.addEventListener("visibilitychange", function () {
+
+        if (iosOutWhy && !document.hidden) {
+            iosOutputChanged(iosOutWhy, iosOutByAirPlay);
+        }
+    });
+
+    // The song goes on alone and every sound engine is closed for a while
+    function iosPlayAlone(why) {
+
+        iosOutWhy = "";
+        clearTimeout(iosOutTimer);
+        dbgLog("Audio", why + ", the song goes on without a sound engine for now");
+
+        // Streamed, the song never went through the engine
+        if (!iosGain && iosCtx) {
+
+            closeIosEngines();
+            return;
+        }
+
+        if (!audio || !audio.src || !currentSong || audio.paused) {
+
+            if (audio && audio.src && !isPriming()) {
+                rebuildIosAudio();
+            } else {
+                iosEngineDead = !!iosGain;
+            }
+
+            return;
+        }
+
+        userPaused = true;
+        audio.pause();
+        rebuildIosAudio();
+        startAudioPlayback();
+    }
+
+    // The button for it, whatever was noticed
+    function iosFixSound(btn) {
+
+        if (!audio || !audio.src || !currentSong || isPriming()) {
+
+            buttonDone(btn, "No song", false);
+            return;
+        }
+
+        // Stopped for a moment by the player itself, done once it plays on
+        if (iosCtx && iosMidChange()) {
+
+            iosOutWhy = "Fix the sound pressed";
+            iosOutByAirPlay = false;
+            clearTimeout(iosOutTimer);
+            iosOutTimer = setTimeout(iosOutputLook, 500);
+        } else {
+            iosPlayAlone("Fix the sound pressed");
+        }
+
+        buttonDone(btn, "Done", true);
+    }
+
+    // The engine's clock against the device's own, over a minute of playing.
+    // Its sound made for one rate and taken at another, it should run slow,
+    // about 0.34 % by the numbers. Not seen on an iPhone yet, so one engine
+    // found slow is replaced, and another only once a good one was seen
+    const IOS_RATE_MS = 60000;
+    const IOS_RATE_SLOW = 0.002;
+    const IOS_RATE_WILD = 0.01;
+    let iosRateFrom = null;
+    let iosRateLast = null;
+    let iosRateActs = true;
+
+    function iosRateReset() {
+
+        iosRateFrom = null;
+        iosRateLast = null;
+    }
+
+    function iosRateLook() {
+
+        if (!iosGain || !iosCtx || iosCtx.state !== "running" || !audio || audio.paused || document.hidden) {
+
+            iosRateFrom = null;
+            return;
+        }
+
+        const now = { engine: iosCtx.currentTime, page: performance.now() };
+
+        if (!iosRateFrom) {
+
+            iosRateFrom = now;
+            return;
+        }
+
+        const real = now.page - iosRateFrom.page;
+
+        if (real < IOS_RATE_MS) {
+            return;
+        }
+
+        const off = (now.engine - iosRateFrom.engine) * 1000 / real - 1;
+
+        iosRateFrom = now;
+
+        // An engine stopped for its rest within the minute says nothing
+        if (Math.abs(off) > IOS_RATE_WILD) {
+            return;
+        }
+
+        if (iosRateLast === null || Math.abs(off - iosRateLast) >= 0.0005) {
+            dbgLog("Audio", "the sound engine's clock over a minute: " + iosRateText(off));
+        }
+
+        iosRateLast = off;
+
+        if (Math.abs(off) < IOS_RATE_SLOW / 2) {
+            iosRateActs = true;
+        } else if (off <= -IOS_RATE_SLOW && iosRateActs && settings.iosOutputFix !== false) {
+
+            iosRateActs = false;
+            iosOutputChanged("the sound engine's clock runs slow", false);
+        }
+    }
+
+    function iosRateText(off) {
+
+        const pct = Math.round(Math.abs(off) * 10000) / 100;
+
+        return pct < 0.02 ? "In step" : pct + " % " + (off < 0 ? "slow" : "fast");
     }
 
     // The song played by Safari alone on an iPhone or iPad, past the sound
@@ -29084,7 +29426,11 @@
             return "None, the song is streamed, so it has no fades";
         }
 
-        return "None yet, it goes in with the next Play";
+        if (iosGapOn()) {
+            return "None for " + (isFinite(iosGapUntil) ? Math.ceil((iosGapUntil - Date.now()) / 1000) + " s" : "now") + ", then a tap makes a new one";
+        }
+
+        return "None yet, it goes in with the next tap";
     }
 
     // Whether any of the fades is switched on with a length
@@ -33191,6 +33537,11 @@
             setStatus("Playback blocked: " + ((err && err.name) || "error"));
             updatePlayPause();
             setupMediaSession();
+
+            // A new element made without a tap may need one to play
+            if (iosAloneEl && iosAloneEl === audio && err && err.name === "NotAllowedError") {
+                iosAskTap();
+            }
         });
     }
 
@@ -33202,6 +33553,10 @@
     let heldPlayShown = false;
     const HELD_PLAY_MS = 1500;
     const HELD_STREAM_MS = 8000;
+
+    // Over AirPlay a play after a pause took longer than 1.5 s, and the box
+    // asked for a tap that was not needed
+    const HELD_PLAY_IOS_MS = 4000;
 
     function watchHeldPlay(started) {
 
@@ -33232,6 +33587,12 @@
             heldPlayTimer = 0;
 
             if (settled || !audio || userPaused || !currentSong || currentSong.song_id !== id) {
+                return;
+            }
+
+            if (isIosLike() && Date.now() - asked < HELD_PLAY_IOS_MS) {
+
+                heldPlayTimer = setTimeout(look, 250);
                 return;
             }
 
@@ -40807,12 +41168,17 @@
 
             const f = mp3FrameAt(b, i);
 
-            if (!f) {
+            // Bytes that look like a header are found in other files and in
+            // the middle of a frame too. One is real when the next frame
+            // follows where it ends, of the same kind
+            const next = f ? mp3FrameAt(b, i + f.len) : null;
+
+            if (!next || next.ver !== f.ver || next.sr !== f.sr) {
                 continue;
             }
 
             const tag = String.fromCharCode.apply(null, Array.from(b.slice(i + 4 + f.side, i + 8 + f.side)));
-            const after = tag === "Xing" || tag === "Info" ? mp3FrameAt(b, i + f.len) : null;
+            const after = tag === "Xing" || tag === "Info" ? next : null;
             const shown = after || f;
             let rate = shown.rate + " kb/s";
 
@@ -41069,6 +41435,10 @@
 
                 sub("Worked out ahead", ahead ? Math.round(ahead * 10000) / 10 + " ms, " + Math.round(ahead * engine.sampleRate) + " samples" : "Not told");
                 sub("Sample rate", engine.sampleRate + " Hz");
+
+                if (iosGain) {
+                    sub("Its clock", iosRateLast === null ? "Measured over a minute" : iosRateText(iosRateLast));
+                }
 
                 sub("Way out delay", ms(engine.outputLatency) + (iosGain ? ", already in Safari's clock" : ""));
                 sub("Playhead held back", Math.round(heardLag() * 1000) + " ms");
@@ -63015,6 +63385,28 @@
         // Common: the rest of playback, the artwork and the library counts
         playbackPage.appendChild(withHint(directRow, "On plays a song straight from Mureka's link, so it starts at once, and saves a copy for later once it plays. Off downloads the whole song first, which starts slower. With no signal the saved copy plays either way."));
         playbackPage.appendChild(withHint(heldAskRow, "When another app such as a video app took the sound, the browser only gives it back after a tap. On, a box with a large Resume playback button asks for that tap when the player is back in view. Off, a short note asks for Play instead."));
+
+        // On an iPhone or iPad the sound can buzz after the output changed,
+        // which Safari may not tell the page of
+        if (isIosLike()) {
+
+            const fixRow = document.createElement("div");
+            const fixName = document.createElement("span");
+            const fixBtn = makeButton("Fix", "#333", "#fff", function (ev) {
+                iosFixSound(ev.currentTarget);
+            });
+
+            fixRow.classList.add("mp-between");
+            fixName.textContent = "Fix the sound";
+            fixName.classList.add("mp-grow");
+            fixBtn.style.flex = "0 0 auto";
+            fixBtn.style.minWidth = "56px";
+            fixBtn.style.padding = "6px 12px";
+            fixRow.appendChild(fixName);
+            fixRow.appendChild(fixBtn);
+            playbackPage.appendChild(withHint(fixRow, "For a sound that buzzes, as it can after moving to AirPlay or headphones while a song plays. The song goes on where it was, without fades for some seconds, and they are back with a tap after that."));
+        }
+
         playbackPage.appendChild(makeLabel("Fades"));
         playbackPage.appendChild(makeHint("The fade outs: the playing song fades out before another one starts, for each way of switching that is on, over its own seconds. The fade in: a paused song comes up softly when it plays on. Typed, a value can be as fine as 0.25. Browsers playing the music fade along."));
         playbackPage.appendChild(withHint(fadeReadyRow, "Fades the playing song out before a song still being made, asked to play as soon as it is ready, or a new song played now from the question that offers new songs."));
@@ -65133,7 +65525,15 @@
 
             iosRow("iosPlayOnReload", "Load the song again to play on", "On, a song played on after a pause, or after the stop once a new song has started, is loaded again where the sound was, as before 2.1.0.13. That put the waveform in step, and may bring the crackle back. Off, it plays on as it is and only the waveform is moved.");
             iosRow("iosNoEngine", "Play without the sound engine", "The song is played by Safari alone, which cannot crackle the way the engine does. There are no fades then, as Safari lets a page change the volume only through the engine.", iosEngineAnew);
-            iosRow("iosNewEngine", "New sound engine after an interruption", "Another app or a call taking the sound can leave the sound engine crackling. A new one is made as Play is next pressed, or at the next tap when the engine stood still, and when pause and play are pressed twice within three minutes.");
+            iosRow("iosNewEngine", "New sound engine after an interruption", "Another app or a call taking the sound can leave the sound engine crackling. It is closed as Play is next pressed, or at the next tap when the engine stood still, and when pause and play are pressed twice within three minutes. A new one comes after the time without one below.");
+            iosRow("iosOutputFix", "Close the sound engine when the output changes", "Moved to AirPlay, headphones or back while a song plays, the sound can buzz, as Safari keeps the sample rate of the old output while any sound engine lives. On, the song goes on without one for the time below, and the next tap after that makes a new one. Works only when Safari tells of the change or the engine's clock shows it, otherwise there is Fix the sound under Playback.");
+            devPage.appendChild(withHint(makeDropRow("Time without a sound engine", IOS_GAPS.map(function (s) {
+                return { label: s + " s", value: s };
+            }), function () { return iosGapSec(settings.iosEngineGap); }, function (v) {
+
+                settings.iosEngineGap = iosGapSec(v);
+                dbgLog("Audio", "time without a sound engine " + settings.iosEngineGap + " s");
+            }), "How long none is made once one was closed. The song plays on meanwhile, without fades. 10 s ended the buzz over AirPlay in a test. If a shorter one still does, the fades are back sooner."));
 
             // Taps for while it crackles, each one part of what a pause and
             // play does, to learn which part ends it
@@ -65150,7 +65550,7 @@
                 iosTestNewEngine(ev.currentTarget);
             }));
             devPage.appendChild(makeLabel("While it crackles"));
-            devPage.appendChild(makeHint("Each does one part of what a pause and play does: the sound engine stopped with the song going on, for the rest set above, the song stopped for a second and played on as it is, without loading it again, or a new sound engine and song element, the song going on where it was. Try one at a time, and note in the log which one ended the crackle."));
+            devPage.appendChild(makeHint("Each does one part of what a pause and play does: the sound engine stopped with the song going on, for the rest set above, the song stopped for a second and played on as it is, without loading it again, or the sound engine closed and a new song element, the song going on where it was without an engine for the time set above. Try one at a time, and note in the log which one ended the crackle."));
             devPage.appendChild(testRow);
         }
 

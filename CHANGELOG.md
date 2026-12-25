@@ -4,6 +4,19 @@
 
 In development.
 
+- **The buzz on an iPhone after switching to AirPlay.** Safari keeps the
+  sample rate of its output as long as any sound engine lives, and the
+  player made a new engine in the moment it closed the old one. Now the
+  engine is closed, the song goes on alone, and no engine is made for 10 s,
+  after which a tap brings it and the fades back. This happens as the output
+  changes, when Safari tells of it or the engine's clock runs slow, with New
+  engine, and with the new Fix the sound under Playback. The time without an
+  engine can be set to 10, 3 or 1 s among the iPhone sound tests. (2.1.0.15)
+- **The resume box on an iPhone waits longer.** Play after a pause over
+  AirPlay could take longer than the 1.5 s it was given, now 4 s. (2.1.0.15)
+- **The right MP3 format in Stats for nerds.** A header counts only when the
+  next frame follows where it ends, so chance bytes are no longer shown as
+  the song's format. (2.1.0.15)
 - **WireGuard for each Bluetooth device.** In the Android app, under
   Connections, each paired Bluetooth device can have the WireGuard tunnel on
   or off while it is connected. Default, as every device is from the start,
