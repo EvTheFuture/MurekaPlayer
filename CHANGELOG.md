@@ -4,6 +4,11 @@
 
 In development.
 
+- **The total delay to the speaker in Stats for nerds.** What the browser
+  tells of the whole way from the sound engine to the speaker, and on an
+  iPhone or iPad how far the song's own clock was measured behind the
+  engine, which can be more. The browser tells it only while a sound engine
+  is in use. (2.1.0.17)
 - **Settings read again.** 2.1.0.15 could not read the settings as it
   started and ran with the defaults, on every device. The settings were kept
   aside and are back with the first start of this version. make check now

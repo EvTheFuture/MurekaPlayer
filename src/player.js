@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.16";
+    const VERSION = "2.1.0.17";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -29409,6 +29409,20 @@
         return settings.iosNoEngine === true && isIosLike();
     }
 
+    // The whole delay from the sound engine to the speaker as the browser
+    // tells it: the sound worked out ahead and the way out together. The
+    // way out is an estimate, and none is told while the engine rests
+    function totalDelayText(engine) {
+
+        const out = Number(engine.outputLatency) || 0;
+
+        if (engine.state !== "running" || out <= 0) {
+            return "Not told";
+        }
+
+        return Math.round(((Number(engine.baseLatency) || 0) + out) * 1000) + " ms, as the browser tells";
+    }
+
     // Why the song does not go through a sound engine, for Stats for nerds
     function noEngineText(src) {
 
@@ -41443,9 +41457,20 @@
                 }
 
                 sub("Way out delay", ms(engine.outputLatency) + (iosGain ? ", already in Safari's clock" : ""));
+                sub("Total to the speaker", totalDelayText(engine));
+
+                // How far the song's own clock was found behind the engine
+                // once it had settled, which can be more than is told
+                if (iosGain) {
+                    sub("Song behind the engine", engineMark && engineMark.checked
+                        ? Math.round(engineMark.lead * 1000) + " ms, measured" : "Being measured");
+                }
+
                 sub("Playhead held back", Math.round(heardLag() * 1000) + " ms");
             } else {
+
                 add("Sound engine", noEngineText(src));
+                sub("Total to the speaker", "Told only with a sound engine");
             }
         }
 
