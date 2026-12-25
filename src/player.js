@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.8";
+    const VERSION = "2.1.0.9";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -4897,6 +4897,7 @@
             iosSettle: true,
             iosStillAfter: true,
             iosHearCheck: true,
+            iosNewEngine: true,
 
             // How much later than the player reckons the sound is heard on
             // an iPhone or iPad, set by ear, in ms
@@ -5194,6 +5195,7 @@
                     iosSettle: parsed.iosSettle !== false,
                     iosStillAfter: parsed.iosStillAfter !== false,
                     iosHearCheck: parsed.iosHearCheck !== false,
+                    iosNewEngine: parsed.iosNewEngine !== false,
                     iosHearAdjust: Math.max(-1000, Math.min(2000, Math.round(Number(parsed.iosHearAdjust)) || 0)),
                     iosAmbientStart: parsed.iosAmbientStart !== false,
                     iosRestSec: iosRestClean(parsed.iosRestSec),
@@ -27073,6 +27075,11 @@
     function iosCtxStateChanged() {
 
         dbgLog("Audio", "sound engine " + iosCtx.state);
+
+        if (iosCtx.state === "interrupted" && iosGain) {
+            iosEngineHurt("it was interrupted", false);
+        }
+
         interruptedPause("engine " + iosCtx.state);
 
         // Woken while a song plays, the gain for the fades goes in now
@@ -27676,6 +27683,9 @@
     document.addEventListener("pointerdown", wakeIosCtxOnTap, true);
     document.addEventListener("keydown", wakeIosCtxOnTap, true);
     document.addEventListener("click", wakeIosCtxOnTap, true);
+
+    // A new engine in place of one an interruption left crackling
+    document.addEventListener("click", iosNewEngineAtTap, true);
 
     // The fade before a newly made song asked to play at once: the playing
     // song goes quiet over the seconds set, then the new one starts at the
@@ -28824,6 +28834,7 @@
 
             iosRestartTried = true;
             dbgLog("Audio", why + ", stopped and started again");
+            iosEngineHurt("it stood still and was started again", true);
 
             const again = function () {
                 return iosCtx.resume();
@@ -28863,6 +28874,82 @@
         askHeldPlay("dead");
     }
 
+    // Another app or a call taking the sound can leave the engine crackling
+    // from then on, though what goes into it is whole, and neither a pause
+    // and play nor its rest between two songs ends that. Only a new engine
+    // does, which Safari starts during a tap alone. So one is made as Play
+    // is next pressed after an interruption, and after the engine stood
+    // still at any next tap while a song plays. A pause and play pressed
+    // twice within a few minutes is how the ear asks for one, whatever the
+    // reason: why, or empty for none wanted
+    const IOS_QUICK_PLAY_MS = 8000;
+    const IOS_QUICK_TWICE_MS = 180000;
+    let iosNewWhy = "";
+    let iosNewAtTap = false;
+    let iosPausePressedAt = 0;
+    let iosQuickPlayAt = 0;
+
+    function iosEngineHurt(why, atTap) {
+
+        if (settings.iosNewEngine === false) {
+            return;
+        }
+
+        iosNewWhy = why;
+        iosNewAtTap = iosNewAtTap || atTap;
+    }
+
+    // As Play is pressed on a paused song. True when a new engine is made
+    // with it
+    function iosNewEngineAtPlay() {
+
+        if (!iosGain || !currentSong || settings.iosNewEngine === false || document.hidden || !inTap()) {
+            return false;
+        }
+
+        const now = Date.now();
+
+        if (now - iosPausePressedAt < IOS_QUICK_PLAY_MS) {
+
+            if (!iosNewWhy && now - iosQuickPlayAt < IOS_QUICK_TWICE_MS) {
+                iosNewWhy = "a pause and play was pressed twice within a few minutes";
+            }
+
+            iosQuickPlayAt = now;
+        }
+
+        if (!iosNewWhy) {
+            return false;
+        }
+
+        dbgLog("Audio", "a new sound engine is made with this play, as " + iosNewWhy);
+        iosEngineDead = true;
+        return true;
+    }
+
+    // A tap anywhere on the page while a song plays, once its own work is
+    // done
+    function iosNewEngineAtTap() {
+
+        if (!iosNewAtTap || !iosGain || !isIosLike()) {
+            return;
+        }
+
+        setTimeout(function () {
+
+            if (!iosNewAtTap || !iosGain || !audio || audio.paused || audio.seeking || !currentSong || document.hidden
+                || iosAnewHolding || switchingTrack || heldReleasing || !inTap()) {
+                return;
+            }
+
+            dbgLog("Audio", "a new sound engine is made with this tap, as " + iosNewWhy);
+            userPaused = true;
+            audio.pause();
+            iosEngineDead = true;
+            startAudioPlayback();
+        }, 0);
+    }
+
     // Whether this moment comes from a tap, when a new engine may start
     function inTap() {
         return !navigator.userActivation || navigator.userActivation.isActive;
@@ -28879,6 +28966,9 @@
 
         iosEngineDead = false;
         iosRestartTried = false;
+        iosNewWhy = "";
+        iosNewAtTap = false;
+        iosQuickPlayAt = 0;
         iosWatchReset();
         dbgLog("Audio", "a new sound engine and audio element, the song goes on at " + dbgNum(at));
 
@@ -37595,6 +37685,7 @@
 
             // Played here while listening along: for everyone
             syncHerePlay(true);
+            iosNewEngineAtPlay();
             startAudioPlayback();
 
         } else {
@@ -37603,6 +37694,7 @@
             // listening along: for everyone
             syncHerePlay(false);
             userPaused = true;
+            iosPausePressedAt = Date.now();
             audio.pause();
         }
     }
@@ -64751,6 +64843,8 @@
             iosRow("iosStillAfter", "Stop a new song once it has started", "A new song, once it has started, is stopped as long as the engine's rest is set and played on from where it started, as Song still 1 s does, silent until then and at full level at once, so a song that starts with a bang keeps it. Only with the page in view: out of view, with the screen locked say, the engine rests before the new song instead, as it did before. In view the engine does not rest before a new song, the stop after its start takes its place; Song still ended the crackle where the rest before the song did not always.");
 
             iosRow("iosHearCheck", "Waveform by Safari's clock", "A moment after a song starts, and now and then after, the play head and the waveform are put where Safari's clock for the song is, which allows for headphones. Off, they go by the sound engine's clock alone.");
+
+            iosRow("iosNewEngine", "New sound engine after an interruption", "Another app or a call taking the sound can leave the sound engine crackling. A new one is made as Play is next pressed, or at the next tap when the engine stood still, and when pause and play are pressed twice within three minutes.");
 
             // Taps for while it crackles, each one part of what a pause and
             // play does, to learn which part ends it

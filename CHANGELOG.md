@@ -4,6 +4,14 @@
 
 In development.
 
+- **A new sound engine on an iPhone after an interruption.** Another app or
+  a call taking the sound could leave Safari's sound engine crackling from
+  then on, and stopping and starting the same one again did not end it. Now
+  a new one is made as Play is next pressed, or, when the engine had stood
+  still, at the next tap while the song plays. Pause and play pressed twice
+  within three minutes makes a new one as well, whatever the reason. New
+  sound engine after an interruption among the iPhone sound tests turns it
+  off. (2.1.0.9)
 - **Imported sets by their newest song.** A set that came with imported
   tweaks was dated by the import, so it went on top of newer sets already
   there. It now goes where its newest song is, in the list and in the Sets
