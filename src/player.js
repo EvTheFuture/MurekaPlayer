@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.9";
+    const VERSION = "2.1.0.10";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -4898,6 +4898,8 @@
             iosStillAfter: true,
             iosHearCheck: true,
             iosNewEngine: true,
+            iosPlaybackBuffer: true,
+            iosNoEngine: false,
 
             // How much later than the player reckons the sound is heard on
             // an iPhone or iPad, set by ear, in ms
@@ -5196,6 +5198,8 @@
                     iosStillAfter: parsed.iosStillAfter !== false,
                     iosHearCheck: parsed.iosHearCheck !== false,
                     iosNewEngine: parsed.iosNewEngine !== false,
+                    iosPlaybackBuffer: parsed.iosPlaybackBuffer !== false,
+                    iosNoEngine: parsed.iosNoEngine === true,
                     iosHearAdjust: Math.max(-1000, Math.min(2000, Math.round(Number(parsed.iosHearAdjust)) || 0)),
                     iosAmbientStart: parsed.iosAmbientStart !== false,
                     iosRestSec: iosRestClean(parsed.iosRestSec),
@@ -27023,11 +27027,16 @@
 
         const Ctx = window.AudioContext || window.webkitAudioContext;
 
-        if (!iosCtx && Ctx) {
+        // Left out, no engine runs at all, as one running keeps the buffer
+        // small for every sound on the page
+        if (!iosCtx && Ctx && !iosEngineOff()) {
 
             try {
 
-                iosCtx = new Ctx();
+                // Made for music, with more sound worked out ahead. Without
+                // it Safari takes the least it can, 3 ms, and any moment the
+                // device is busy the sound is late and crackles
+                iosCtx = settings.iosPlaybackBuffer !== false ? new Ctx({ latencyHint: "playback" }) : new Ctx();
                 iosCtx.addEventListener("statechange", iosCtxStateChanged);
             } catch (e) {
                 iosCtx = null;
@@ -27154,7 +27163,8 @@
 
             audio.crossOrigin = "anonymous";
             dbgLog("Audio", "the song goes through a gain for fades, Safari ignores a page's own volume, "
-                + iosCtx.sampleRate + " Hz" + (navigator.audioSession ? ", the page's sound " + navigator.audioSession.type : ""));
+                + iosCtx.sampleRate + " Hz, " + Math.round((Number(iosCtx.baseLatency) || 0) * 10000) / 10 + " ms worked out ahead"
+                + (navigator.audioSession ? ", the page's sound " + navigator.audioSession.type : ""));
 
             if (!iosWatchTimer) {
                 iosWatchTimer = setInterval(watchIosEngine, IOS_WATCH_MS);
@@ -28235,6 +28245,26 @@
         buttonDone(btn, "Stopped 1 s", true);
     }
 
+    // The song going on through an engine made anew, or past it, as the
+    // settings now have it. During the tap that changed them
+    function iosEngineAnew() {
+
+        if (!audio || !currentSong || audio.paused || (!iosGain && !iosEngineOff() && !iosCtx)) {
+
+            // Nothing playing, the next Play makes it
+            if (iosGain) {
+                iosEngineDead = true;
+            }
+
+            return;
+        }
+
+        userPaused = true;
+        audio.pause();
+        iosEngineDead = true;
+        startAudioPlayback();
+    }
+
     function iosTestNewEngine(btn) {
 
         if (!audio || !currentSong || !iosGain) {
@@ -29011,6 +29041,12 @@
         }
     }
 
+    // The song played by Safari alone on an iPhone or iPad, past the sound
+    // engine, which is there only for the fades
+    function iosEngineOff() {
+        return settings.iosNoEngine === true && isIosLike();
+    }
+
     // Whether any of the fades is switched on with a length
     function anyFadeOn() {
         return Object.keys(FADE_KINDS).some(function (kind) {
@@ -29022,7 +29058,7 @@
 
         const k = FADE_KINDS[kind];
 
-        if (!k) {
+        if (!k || iosEngineOff()) {
             return 0;
         }
 
@@ -64811,7 +64847,7 @@
         // Switches to find what makes the sound crackle on an iPhone
         if (isIosLike()) {
 
-            const iosRow = function (key, label, hint) {
+            const iosRow = function (key, label, hint, then) {
 
                 devPage.appendChild(withHint(makeBoolRow(label, function () {
                     return settings[key] !== false;
@@ -64820,6 +64856,10 @@
                     settings[key] = v;
                     saveSettings();
                     dbgLog("Audio", label + " " + (v ? "on" : "off"));
+
+                    if (then) {
+                        then();
+                    }
                 }), hint));
             };
 
@@ -64844,6 +64884,8 @@
 
             iosRow("iosHearCheck", "Waveform by Safari's clock", "A moment after a song starts, and now and then after, the play head and the waveform are put where Safari's clock for the song is, which allows for headphones. Off, they go by the sound engine's clock alone.");
 
+            iosRow("iosPlaybackBuffer", "Large sound buffer", "Safari is asked to work out more of the sound ahead, so a busy moment does not make it crackle. Off, the least there is. Changed while a song plays, it goes on through a new sound engine.", iosEngineAnew);
+            iosRow("iosNoEngine", "Play without the sound engine", "The song is played by Safari alone, which cannot crackle the way the engine does. There are no fades then, as Safari lets a page change the volume only through the engine.", iosEngineAnew);
             iosRow("iosNewEngine", "New sound engine after an interruption", "Another app or a call taking the sound can leave the sound engine crackling. A new one is made as Play is next pressed, or at the next tap when the engine stood still, and when pause and play are pressed twice within three minutes.");
 
             // Taps for while it crackles, each one part of what a pause and

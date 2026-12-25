@@ -4,6 +4,12 @@
 
 In development.
 
+- **A larger sound buffer on an iPhone.** The sound engine the fades need ran
+  with the smallest buffer Safari has, 3 ms, so any moment the iPhone was
+  busy could make the sound crackle. Safari is now asked for one made for
+  music. Large sound buffer among the iPhone sound tests turns it off, and
+  Play without the sound engine lets Safari play the song alone, without
+  fades. The debug log tells how much is worked out ahead. (2.1.0.10)
 - **A new sound engine on an iPhone after an interruption.** Another app or
   a call taking the sound could leave Safari's sound engine crackling from
   then on, and stopping and starting the same one again did not end it. Now
