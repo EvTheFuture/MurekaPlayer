@@ -4,16 +4,21 @@
 
 In development.
 
-- **The sound buffer in Stats for nerds.** Under Sound engine: how much of the
-  sound is worked out ahead in ms and samples, the sample rate, and on an
-  iPhone whether Safari gave the large buffer it was asked for or kept the
-  smallest. With the sound engine left out, it says so. (2.1.0.11)
-- **A larger sound buffer on an iPhone.** The sound engine the fades need ran
-  with the smallest buffer Safari has, 3 ms, so any moment the iPhone was
-  busy could make the sound crackle. Safari is now asked for one made for
-  music. Large sound buffer among the iPhone sound tests turns it off, and
-  Play without the sound engine lets Safari play the song alone, without
-  fades. The debug log tells how much is worked out ahead. (2.1.0.10)
+- **The stored copy plays as the page opens.** A song played on after a
+  reload could be streamed though it was stored, its copy taking too long to
+  read, likely behind the look through the stored songs. The song now reads
+  its copy first, and a copy that comes late still plays when nothing of the stream has come yet. A
+  slow stream is no longer started over after 1.5 s. (2.1.0.12)
+- **The sound engine in Stats for nerds.** How much of the sound is worked out
+  ahead in ms and samples, and the sample rate. When the song plays without
+  the engine on an iPhone or iPad it says why: streamed, no fade on, left
+  out as set, or not in yet. (2.1.0.11, the reasons in 2.1.0.12)
+- **Play without the sound engine on an iPhone.** The engine the fades need
+  runs with Safari's smallest buffer, about 3 ms, so any moment the iPhone is
+  busy may make the sound crackle. Play without the sound engine, among the
+  iPhone sound tests, lets Safari play the song alone, without fades. Asking
+  Safari for a larger buffer, tried in 2.1.0.10, changed nothing, so that
+  switch is gone. (2.1.0.10, 2.1.0.12)
 - **A new sound engine on an iPhone after an interruption.** Another app or
   a call taking the sound could leave Safari's sound engine crackling from
   then on, and stopping and starting the same one again did not end it. Now

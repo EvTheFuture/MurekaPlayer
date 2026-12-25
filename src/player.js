@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.11";
+    const VERSION = "2.1.0.12";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -4898,7 +4898,6 @@
             iosStillAfter: true,
             iosHearCheck: true,
             iosNewEngine: true,
-            iosPlaybackBuffer: true,
             iosNoEngine: false,
 
             // How much later than the player reckons the sound is heard on
@@ -5198,7 +5197,6 @@
                     iosStillAfter: parsed.iosStillAfter !== false,
                     iosHearCheck: parsed.iosHearCheck !== false,
                     iosNewEngine: parsed.iosNewEngine !== false,
-                    iosPlaybackBuffer: parsed.iosPlaybackBuffer !== false,
                     iosNoEngine: parsed.iosNoEngine === true,
                     iosHearAdjust: Math.max(-1000, Math.min(2000, Math.round(Number(parsed.iosHearAdjust)) || 0)),
                     iosAmbientStart: parsed.iosAmbientStart !== false,
@@ -14307,10 +14305,23 @@
         }
     }
 
+    const SEEN_WAIT_MS = 5000;
+
     async function refreshCachedIds() {
 
         // The covers are looked through at the same time, not after
         const artScan = refreshArtCachedIds();
+
+        // A song that plays on as the page opens reads its stored copy first.
+        // The some sixty lookups here can hold it up in Safari, and a copy
+        // held up is streamed instead
+        const waitedFrom = Date.now();
+
+        await sleep(50);
+
+        while (foregroundWork > 0 && Date.now() - waitedFrom < SEEN_WAIT_MS) {
+            await sleep(50);
+        }
 
         try {
 
@@ -27017,26 +27028,6 @@
         }
     }
 
-    // Whether the engine now running was made with the large buffer asked for
-    let iosLargeAsked = false;
-
-    // What came of asking Safari for a large sound buffer. The smallest it
-    // has is one round of 128 samples
-    function iosBufferText() {
-
-        if (!iosLargeAsked) {
-            return "Smallest, as set";
-        }
-
-        const samples = (Number(iosCtx.baseLatency) || 0) * iosCtx.sampleRate;
-
-        if (!samples) {
-            return "Large asked for, Safari does not tell";
-        }
-
-        return samples > 129 ? "Large asked for, given" : "Large asked for, Safari kept the smallest";
-    }
-
     function wakeIosCtx() {
 
         if (!isIosLike()) {
@@ -27053,11 +27044,11 @@
 
             try {
 
-                // Made for music, with more sound worked out ahead. Without
-                // it Safari takes the least it can, 3 ms, and any moment the
-                // device is busy the sound is late and crackles
-                iosLargeAsked = settings.iosPlaybackBuffer !== false;
-                iosCtx = iosLargeAsked ? new Ctx({ latencyHint: "playback" }) : new Ctx();
+                // Safari takes its smallest buffer, 128 samples, for any
+                // engine, also when asked for one made for playback: 2.7 ms
+                // on an iPhone in 2.1.0.10. Any moment the device is busy
+                // the sound may be late and crackle
+                iosCtx = new Ctx();
                 iosCtx.addEventListener("statechange", iosCtxStateChanged);
             } catch (e) {
                 iosCtx = null;
@@ -29068,6 +29059,28 @@
         return settings.iosNoEngine === true && isIosLike();
     }
 
+    // Why the song does not go through a sound engine, for Stats for nerds
+    function noEngineText(src) {
+
+        if (!isIosLike()) {
+            return "None, the song plays on its own";
+        }
+
+        if (iosEngineOff()) {
+            return "Left out, as set, Safari plays the song alone";
+        }
+
+        if (!anyFadeOn()) {
+            return "None, no fade is on";
+        }
+
+        if (src.indexOf("blob:") !== 0) {
+            return "None, the song is streamed, so it has no fades";
+        }
+
+        return "None yet, it goes in with the next Play";
+    }
+
     // Whether any of the fades is switched on with a length
     function anyFadeOn() {
         return Object.keys(FADE_KINDS).some(function (kind) {
@@ -30357,8 +30370,9 @@
     // Reading the stored copy is normally quick, but the browser can hold it
     // up behind other storage work, saving covers or a song stored a moment
     // ago. With the direct stream on, a copy that has not come within a
-    // moment is not waited for, the song streams from Mureka instead and
-    // the copy is let go when it does come
+    // moment is not waited for, the song streams from Mureka instead. The
+    // copy still takes over when it comes before anything of the stream has,
+    // otherwise it is let go
     const STORED_WAIT_MS = 900;
 
     function storedOrStream(song, stored, token) {
@@ -30368,6 +30382,8 @@
         if (!direct || !settings.directAudio || offlineMode() || navigator.onLine === false) {
             return stored;
         }
+
+        const askedAt = performance.now();
 
         return new Promise(function (resolve) {
 
@@ -30399,10 +30415,30 @@
                     return;
                 }
 
-                // Too late, the song already streams
-                if (url && url.indexOf("blob:") === 0) {
-                    URL.revokeObjectURL(url);
+                if (!url || url.indexOf("blob:") !== 0) {
+                    return;
                 }
+
+                const took = Math.round(performance.now() - askedAt) + " ms";
+
+                // Nothing of the stream has come yet, so the copy plays, at
+                // the place the stream was to start
+                if (token === playToken && audio && !userPaused && audio.readyState === 0
+                    && String(audio.src || "") === new URL(direct, location.href).href) {
+
+                    dbgLog("Song", "the stored copy came after " + took + ", before the stream, and plays instead");
+                    trackSource = "stored copy read in " + took;
+                    setCurrentSrc(url);
+                    startAudioPlayback();
+                    return;
+                }
+
+                // Too late, the song already streams
+                if (token === playToken) {
+                    dbgLog("Song", "the stored copy came after " + took + ", the song already streams");
+                }
+
+                URL.revokeObjectURL(url);
             }, function () {
 
                 if (!settled) {
@@ -33159,6 +33195,7 @@
     let heldPlayTimer = 0;
     let heldPlayShown = false;
     const HELD_PLAY_MS = 1500;
+    const HELD_STREAM_MS = 8000;
 
     function watchHeldPlay(started) {
 
@@ -33182,11 +33219,22 @@
         });
 
         clearTimeout(heldPlayTimer);
-        heldPlayTimer = setTimeout(function () {
+        heldPlayTimer = setTimeout(look, HELD_PLAY_MS);
+
+        function look() {
 
             heldPlayTimer = 0;
 
             if (settled || !audio || userPaused || !currentSong || currentSong.song_id !== id) {
+                return;
+            }
+
+            // A stream that is still on its way is not held back, only slow.
+            // Loading it again starts it over, so it gets longer
+            if (!audio.paused && audio.readyState < 2 && audio.networkState === 2
+                && String(audio.src || "").indexOf("blob:") !== 0 && Date.now() - asked < HELD_STREAM_MS) {
+
+                heldPlayTimer = setTimeout(look, 500);
                 return;
             }
 
@@ -33199,7 +33247,7 @@
                 if (Math.abs(audio.currentTime - at) < 0.05 && !document.hidden && Date.now() - lastEscalateT > 10000) {
 
                     lastEscalateT = Date.now();
-                    dbgLog("Audio", "play still waiting after " + (HELD_PLAY_MS / 1000) + " s, the song standing at " + dbgNum(at)
+                    dbgLog("Audio", "play still waiting after " + dbgNum((Date.now() - asked) / 1000) + " s, the song standing at " + dbgNum(at)
                         + ", loading it again there");
                     pendingSeek = at;
                     playCurrent();
@@ -33224,7 +33272,7 @@
             }
 
             showToast("Another app has the sound. Press Play to play on");
-        }, HELD_PLAY_MS);
+        }
     }
 
     // A play Safari holds back goes through on the next tap anywhere on the
@@ -41016,14 +41064,10 @@
                 sub("Worked out ahead", ahead ? Math.round(ahead * 10000) / 10 + " ms, " + Math.round(ahead * engine.sampleRate) + " samples" : "Not told");
                 sub("Sample rate", engine.sampleRate + " Hz");
 
-                if (iosGain) {
-                    sub("Sound buffer", iosBufferText());
-                }
-
                 sub("Way out delay", ms(engine.outputLatency) + (iosGain ? ", already in Safari's clock" : ""));
                 sub("Playhead held back", Math.round(heardLag() * 1000) + " ms");
             } else {
-                add("Sound engine", iosEngineOff() ? "Left out, as set, Safari plays the song alone" : "None, the song plays on its own");
+                add("Sound engine", noEngineText(src));
             }
         }
 
@@ -64917,7 +64961,6 @@
 
             iosRow("iosHearCheck", "Waveform by Safari's clock", "A moment after a song starts, and now and then after, the play head and the waveform are put where Safari's clock for the song is, which allows for headphones. Off, they go by the sound engine's clock alone.");
 
-            iosRow("iosPlaybackBuffer", "Large sound buffer", "Safari is asked to work out more of the sound ahead, so a busy moment does not make it crackle. Off, the least there is. Changed while a song plays, it goes on through a new sound engine.", iosEngineAnew);
             iosRow("iosNoEngine", "Play without the sound engine", "The song is played by Safari alone, which cannot crackle the way the engine does. There are no fades then, as Safari lets a page change the volume only through the engine.", iosEngineAnew);
             iosRow("iosNewEngine", "New sound engine after an interruption", "Another app or a call taking the sound can leave the sound engine crackling. A new one is made as Play is next pressed, or at the next tap when the engine stood still, and when pause and play are pressed twice within three minutes.");
 
