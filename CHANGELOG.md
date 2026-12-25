@@ -4,6 +4,10 @@
 
 In development.
 
+- **The sound buffer in Stats for nerds.** Under Sound engine: how much of the
+  sound is worked out ahead in ms and samples, the sample rate, and on an
+  iPhone whether Safari gave the large buffer it was asked for or kept the
+  smallest. With the sound engine left out, it says so. (2.1.0.11)
 - **A larger sound buffer on an iPhone.** The sound engine the fades need ran
   with the smallest buffer Safari has, 3 ms, so any moment the iPhone was
   busy could make the sound crackle. Safari is now asked for one made for

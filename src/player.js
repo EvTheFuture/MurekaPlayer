@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.10";
+    const VERSION = "2.1.0.11";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -27017,6 +27017,26 @@
         }
     }
 
+    // Whether the engine now running was made with the large buffer asked for
+    let iosLargeAsked = false;
+
+    // What came of asking Safari for a large sound buffer. The smallest it
+    // has is one round of 128 samples
+    function iosBufferText() {
+
+        if (!iosLargeAsked) {
+            return "Smallest, as set";
+        }
+
+        const samples = (Number(iosCtx.baseLatency) || 0) * iosCtx.sampleRate;
+
+        if (!samples) {
+            return "Large asked for, Safari does not tell";
+        }
+
+        return samples > 129 ? "Large asked for, given" : "Large asked for, Safari kept the smallest";
+    }
+
     function wakeIosCtx() {
 
         if (!isIosLike()) {
@@ -27036,7 +27056,8 @@
                 // Made for music, with more sound worked out ahead. Without
                 // it Safari takes the least it can, 3 ms, and any moment the
                 // device is busy the sound is late and crackles
-                iosCtx = settings.iosPlaybackBuffer !== false ? new Ctx({ latencyHint: "playback" }) : new Ctx();
+                iosLargeAsked = settings.iosPlaybackBuffer !== false;
+                iosCtx = iosLargeAsked ? new Ctx({ latencyHint: "playback" }) : new Ctx();
                 iosCtx.addEventListener("statechange", iosCtxStateChanged);
             } catch (e) {
                 iosCtx = null;
@@ -40986,11 +41007,23 @@
                 };
 
                 add("Sound engine", iosGain ? "For the fades, " + engine.state : "For the sound profile, " + engine.state);
-                sub("Engine delay", ms(engine.baseLatency));
+
+                // The sound made ready before it is due, which is also how
+                // much later it is heard. Too little, and a busy moment
+                // is a crackle
+                const ahead = Number(engine.baseLatency) || 0;
+
+                sub("Worked out ahead", ahead ? Math.round(ahead * 10000) / 10 + " ms, " + Math.round(ahead * engine.sampleRate) + " samples" : "Not told");
+                sub("Sample rate", engine.sampleRate + " Hz");
+
+                if (iosGain) {
+                    sub("Sound buffer", iosBufferText());
+                }
+
                 sub("Way out delay", ms(engine.outputLatency) + (iosGain ? ", already in Safari's clock" : ""));
                 sub("Playhead held back", Math.round(heardLag() * 1000) + " ms");
             } else {
-                add("Sound engine", "None, the song plays on its own");
+                add("Sound engine", iosEngineOff() ? "Left out, as set, Safari plays the song alone" : "None, the song plays on its own");
             }
         }
 
