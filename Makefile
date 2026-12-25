@@ -173,6 +173,7 @@ manifest:
 # cheap, so they run before anything is packaged
 check:
 	@node --check src/player.js && echo "player.js parses"
+	@node tools/check-settings.js
 	@./embed-webview.sh --check
 	@sh tools/check-web-commands.sh
 	@node --check src/content.js && echo "content.js parses"

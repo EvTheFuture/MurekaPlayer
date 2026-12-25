@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.15";
+    const VERSION = "2.1.0.16";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -1794,6 +1794,12 @@
         return "rgba(" + parseInt(c.slice(1, 3), 16) + ", " + parseInt(c.slice(3, 5), 16) + ", "
             + parseInt(c.slice(5, 7), 16) + ", " + (progressAlpha(alpha) / 100) + ")";
     }
+
+    // The times without a sound engine to choose from on an iPhone. Here, as
+    // what loadSettings() uses has to stand above the line that calls it: a
+    // const further down is not there yet, and every setting is then lost to
+    // its default. tools/check-settings.js, run by make check, tells
+    const IOS_GAPS = [10, 3, 1];
 
     let settings = loadSettings();
 
@@ -29030,9 +29036,6 @@
         return !navigator.userActivation || navigator.userActivation.isActive;
     }
 
-    // A new engine and a new element in place of the silent ones, during a
-    // tap, the song loaded again at the place it was. An element passed to
-    // an engine once stays with it, so the element is new as well
     // Safari keeps the sample rate of its output for as long as any sound
     // engine lives. With the song moved to AirPlay, 44100 Hz against the
     // 48000 Hz the engine was made for, the sound buzzed, and a new engine
@@ -29041,8 +29044,7 @@
     // So an engine closed is followed by a gap in which none is made and
     // the song plays on alone, without fades. The first tap after the gap
     // makes the next engine. How long it has to be is not known, so it can
-    // be set among the iPhone sound tests
-    const IOS_GAPS = [10, 3, 1];
+    // be set among the iPhone sound tests, see IOS_GAPS
 
     // Safari may never say an engine it interrupted is closed
     const IOS_CLOSE_MAX_MS = 5000;

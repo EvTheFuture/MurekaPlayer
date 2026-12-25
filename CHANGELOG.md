@@ -4,6 +4,11 @@
 
 In development.
 
+- **Settings read again.** 2.1.0.15 could not read the settings as it
+  started and ran with the defaults, on every device. The settings were kept
+  aside and are back with the first start of this version. make check now
+  reads saved settings as a browser, an iPhone and the Android app do, and
+  stops the build when they cannot be read. (2.1.0.16)
 - **The buzz on an iPhone after switching to AirPlay.** Safari keeps the
   sample rate of its output as long as any sound engine lives, and the
   player made a new engine in the moment it closed the old one. Now the

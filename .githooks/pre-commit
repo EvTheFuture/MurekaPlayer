@@ -4,7 +4,8 @@
 # it is staged, or whose player or page does not carry the shared code in
 # src/shared as it is staged. The staged copies are compared, not the
 # working tree, so a change not embedded, or embedded but not added, is
-# caught.
+# caught. A player that cannot read its saved settings is refused too, as
+# every user of it would start with the defaults.
 #
 # Turned on once with make hooks, which runs:
 #   git config core.hooksPath .githooks
@@ -36,5 +37,11 @@ if ! ./embed-webview.sh --check "$TMP/player.js" "$TMP/webview.html" "$TMP/share
 
     echo "pre-commit: the staged $PLAYER or $PAGE does not carry the staged $PAGE or $SHARED"
     echo "pre-commit: run make embed, then git add $PLAYER $PAGE $SHARED"
+    exit 1
+fi
+
+if ! node tools/check-settings.js "$TMP/player.js" >&2; then
+
+    echo "pre-commit: the staged $PLAYER cannot read its saved settings"
     exit 1
 fi
