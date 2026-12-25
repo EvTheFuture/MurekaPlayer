@@ -4,6 +4,15 @@
 
 In development.
 
+- **The waveform no longer touches the sound on an iPhone or iPad.** A song
+  stopped for a second and played on as it is was what ended the crackle.
+  To have the waveform in step, the song was since loaded again there, once
+  a new song had started and at every Play after a pause, and a load
+  straight after a stop is what set the crackle off before. The song now
+  plays on as it is, and only the waveform is moved, by Safari's own clock.
+  It may be off for the first seconds, until that clock has settled. Load
+  the song again to play on, among the iPhone sound tests, brings the old
+  way back. (2.1.0.13)
 - **The stored copy plays as the page opens.** A song played on after a
   reload could be streamed though it was stored, its copy taking too long to
   read, likely behind the look through the stored songs. The song now reads

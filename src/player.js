@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.12";
+    const VERSION = "2.1.0.13";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -2665,6 +2665,10 @@
     let seekedThisLoad = false;
     let pauseHold = null;
 
+    // Whether the song has played since it was loaded, so the next play is a
+    // play on and no start
+    let playedThisLoad = false;
+
     // When the playing song was asked to start and when its clock last moved,
     // so a tap on it can tell a song that plays from one that only seems to
     let trackAskedAt = 0;
@@ -4899,6 +4903,7 @@
             iosHearCheck: true,
             iosNewEngine: true,
             iosNoEngine: false,
+            iosPlayOnReload: false,
 
             // How much later than the player reckons the sound is heard on
             // an iPhone or iPad, set by ear, in ms
@@ -5198,6 +5203,7 @@
                     iosHearCheck: parsed.iosHearCheck !== false,
                     iosNewEngine: parsed.iosNewEngine !== false,
                     iosNoEngine: parsed.iosNoEngine === true,
+                    iosPlayOnReload: parsed.iosPlayOnReload === true,
                     iosHearAdjust: Math.max(-1000, Math.min(2000, Math.round(Number(parsed.iosHearAdjust)) || 0)),
                     iosAmbientStart: parsed.iosAmbientStart !== false,
                     iosRestSec: iosRestClean(parsed.iosRestSec),
@@ -23318,7 +23324,8 @@
             const before = isIosLike() && iosGain ? songTimes().at : null;
 
             playStartMark = { el: audio, song: audio.currentTime, engine: iosCtx ? iosCtx.currentTime : null, page: performance.now() };
-            markEngineClock(undefined, true);
+            markEngineClock(undefined, true, playedThisLoad);
+            playedThisLoad = true;
 
             if (before !== null) {
 
@@ -23338,6 +23345,7 @@
         audioOn("loadstart", function () {
 
             seekedThisLoad = false;
+            playedThisLoad = false;
 
             if (!playOnReloading) {
                 dropResumeFade();
@@ -28489,14 +28497,12 @@
 
             el.addEventListener("playing", up);
 
-            // Loaded again at its start rather than played on where it
-            // stood, as Play after a pause does: played on after its pause
-            // and move, Safari went on unheard for half a second while the
-            // play head ran on with the engine, the waveform that far ahead
-            // of the sound for the whole song
+            // Played on as it is. Loaded again here, for the waveform to be
+            // in step, the stop no longer kept the crackle away. The play
+            // head is put right by Safari's clock instead, see hearCheck
             const src = audio.src;
 
-            if (src) {
+            if (src && iosPlayOnReloadOn()) {
 
                 const waitMs = /^https?:/i.test(src) ? 8000 : 3000;
 
@@ -43959,8 +43965,9 @@
 
     // from: where the song is, when better known than Safari's clock for it.
     // start: the song starts or plays on now, so the play head stands still
-    // for as long as the sound came late the last time
-    function markEngineClock(from, start) {
+    // for as long as the sound came late the last time. on: played on after
+    // a stop without being loaded again, which is late by its own measure
+    function markEngineClock(from, start, on) {
 
         engineMark = null;
 
@@ -43971,13 +43978,15 @@
 
         pauseHold = null;
         engineMark = { el: audio, song: typeof from === "number" ? from : audio.currentTime, engine: iosCtx.currentTime,
-            page: performance.now(), lead: 0, floor: 0, checked: false };
+            page: performance.now(), lead: 0, floor: 0, checked: false, kind: on === true ? "on" : "start" };
 
-        if (start === true && hearLead !== null && hearCheckOn()) {
+        const learned = hearLeads[engineMark.kind];
 
-            engineMark.lead = hearLead;
-            engineMark.floor = hearLead > 0 ? engineMark.song : 0;
-            engineMark.song -= hearLead;
+        if (start === true && learned !== null && hearCheckOn()) {
+
+            engineMark.lead = learned;
+            engineMark.floor = learned > 0 ? engineMark.song : 0;
+            engineMark.song -= learned;
         }
 
         hearNextAt = performance.now() + HEAR_FIRST_MS;
@@ -44067,19 +44076,22 @@
     //
     // How far the play head, by the engine, was ahead of Safari's clock the
     // last time, null until seen. The next start expects the same. Kept
-    // across visits
-    const HEAR_LEAD_KEY = "mureka_hear_lead";
-    let hearLead = null;
+    // across visits, for a song loaded and one played on after a stop each
+    const HEAR_LEAD_KEYS = { start: "mureka_hear_lead", on: "mureka_hear_lead_on" };
+    const hearLeads = { start: null, on: null };
     let hearNextAt = 0;
     let hearBusy = false;
 
     try {
 
-        const kept = parseFloat(localStorage.getItem(HEAR_LEAD_KEY));
+        Object.keys(HEAR_LEAD_KEYS).forEach(function (kind) {
 
-        if (kept >= 0 && kept < 1.5) {
-            hearLead = kept;
-        }
+            const kept = parseFloat(localStorage.getItem(HEAR_LEAD_KEYS[kind]));
+
+            if (kept >= 0 && kept < 1.5) {
+                hearLeads[kind] = kept;
+            }
+        });
     } catch (e) {
         // None kept
     }
@@ -44168,14 +44180,15 @@
 
         hearNextAt = performance.now() + (first ? HEAR_SECOND_MS : HEAR_LATER_MS);
 
-        const was = hearLead;
+        const was = hearLeads[mark.kind];
+        const lately = Math.max(0, Math.min(1.5, mark.lead));
 
-        hearLead = Math.max(0, Math.min(1.5, mark.lead));
+        hearLeads[mark.kind] = lately;
 
-        if (was === null || Math.abs(was - hearLead) >= 0.02) {
+        if (was === null || Math.abs(was - lately) >= 0.02) {
 
             try {
-                localStorage.setItem(HEAR_LEAD_KEY, hearLead.toFixed(3));
+                localStorage.setItem(HEAR_LEAD_KEYS[mark.kind], lately.toFixed(3));
             } catch (e) {
                 // Kept for this visit only
             }
@@ -44183,7 +44196,8 @@
 
         if (first || moved) {
             dbgLog("Audio", "the play head was " + Math.round(lead * 1000) + " ms ahead of Safari's clock for the song"
-                + (moved ? ", set to it" : "") + ", " + Math.round(mark.lead * 1000) + " ms behind the engine's in all"
+                + (moved ? ", set to it" : "") + ", " + Math.round(mark.lead * 1000) + " ms behind the engine's in all, "
+                + (mark.kind === "on" ? "played on as it was" : "loaded")
                 + (hearAdjust() !== 0 ? ", and " + Math.round(hearAdjust() * 1000) + " ms by ear" : ""));
         }
 
@@ -44420,7 +44434,7 @@
         dropPlayOnCopy();
 
         if (!iosGain || !audio || !currentSong || String(audio.src).indexOf("blob:") === 0
-            || !cachedIds.has(currentSong.song_id)) {
+            || !cachedIds.has(currentSong.song_id) || !iosPlayOnReloadOn()) {
             return;
         }
 
@@ -44452,7 +44466,27 @@
         });
     }
 
+    // Whether a song that was stopped is loaded again as it plays on, at
+    // the place the sound was. That put the waveform in step, but a load
+    // straight after a stop is what sets off the crackle on an iPhone, and
+    // a pause and play without it is what ends it. So it is off, and what
+    // is left of the waveform's place is put right on the screen alone:
+    // nothing done for the waveform may touch the sound
+    function iosPlayOnReloadOn() {
+        return settings.iosPlayOnReload === true;
+    }
+
     function playOnWhereHeard() {
+
+        if (!iosPlayOnReloadOn()) {
+
+            // Said, as whether it was loaded again tells the two apart
+            if (iosGain && audio && audio.paused && pauseHold && pauseHold.el === audio && pauseHold.src === audio.src) {
+                dbgLog("Audio", "plays on as it is at " + dbgNum(audio.currentTime) + ", not loaded again");
+            }
+
+            return;
+        }
 
         const held = pauseHold && pauseHold.el === audio && pauseHold.src === audio.src ? pauseHold : null;
         const hold = held ? held.offset : 0;
@@ -64961,6 +64995,7 @@
 
             iosRow("iosHearCheck", "Waveform by Safari's clock", "A moment after a song starts, and now and then after, the play head and the waveform are put where Safari's clock for the song is, which allows for headphones. Off, they go by the sound engine's clock alone.");
 
+            iosRow("iosPlayOnReload", "Load the song again to play on", "On, a song played on after a pause, or after the stop once a new song has started, is loaded again where the sound was, as before 2.1.0.13. That put the waveform in step, and may bring the crackle back. Off, it plays on as it is and only the waveform is moved.");
             iosRow("iosNoEngine", "Play without the sound engine", "The song is played by Safari alone, which cannot crackle the way the engine does. There are no fades then, as Safari lets a page change the volume only through the engine.", iosEngineAnew);
             iosRow("iosNewEngine", "New sound engine after an interruption", "Another app or a call taking the sound can leave the sound engine crackling. A new one is made as Play is next pressed, or at the next tap when the engine stood still, and when pause and play are pressed twice within three minutes.");
 
