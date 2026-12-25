@@ -4,6 +4,11 @@
 
 In development.
 
+- **Imported sets by their newest song.** A set that came with imported
+  tweaks was dated by the import, so it went on top of newer sets already
+  there. It now goes where its newest song is, in the list and in the Sets
+  view, until a song is put in it here. Sets imported before are put right
+  as well. (2.1.0.8)
 - **The waveform in step with the sound on an iPhone or iPad again.** The
   play head ran ahead of the sound by half a second or more, most with
   headphones, whose delay Safari no longer tells. Its clock for the song

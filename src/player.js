@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.7";
+    const VERSION = "2.1.0.8";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -7475,7 +7475,7 @@
                 for (const x of raw.sets) {
 
                     if (x && typeof x.id === "string" && x.id) {
-                        songSets.set(x.id, cleanSet(x));
+                        songSets.set(x.id, cleanSet(setCameLate(x) ? Object.assign({}, x, { created: 0, brought: true }) : x));
                     }
                 }
 
@@ -7521,11 +7521,14 @@
     }
 
     // A set as stored, from what was kept or read. Sets from before the
-    // dates were kept take the last time one was used for both
+    // dates were kept take the last time one was used for both. One brought
+    // by an import has no date of its own for a song put in it, and one for
+    // when it was made only when the import told it, see setDate
     function cleanSet(x) {
 
         const used = Number(x.used) || 0;
-        const created = Number(x.created) || used;
+        const brought = x.brought === true;
+        const created = Number(x.created) || (brought ? 0 : used);
 
         return {
             id: String(x.id),
@@ -7533,9 +7536,41 @@
             color: setColor(x.color),
             used: used,
             created: created,
-            added: Number(x.added) || used || created,
-            done: x.done === true
+            added: brought ? 0 : Number(x.added) || used || created,
+            done: x.done === true,
+            brought: brought
         };
+    }
+
+    // A set kept from an import before 2.1.0.8, which got the time of the
+    // import for all its dates. A set's id begins with when it was made, so
+    // one made here has the same time in both
+    function setCameLate(x) {
+
+        const made = parseInt(String(x.id).slice(1, 9), 36);
+
+        return x.brought === undefined && x.used > 0 && x.created === x.used && x.added === x.used
+            && made > 1700000000000 && x.used - made > 60000;
+    }
+
+    // When a set last got a song, "added", or was made, "created", in ms.
+    // An import is neither, so a set brought by one goes by its newest song
+    // where it has no date. songs: the set's own, when at hand
+    function setDate(set, key, songs) {
+
+        const at = Number(set[key]) || 0;
+
+        if (at > 0 || !set.brought) {
+            return at;
+        }
+
+        let newest = 0;
+
+        for (const x of songs || setSongs(set.id)) {
+            newest = Math.max(newest, Number(x.generate_at) || 0);
+        }
+
+        return newest * 1000;
     }
 
     // The color a set's songs are marked with, faded for a done set
@@ -7795,6 +7830,13 @@
             setNotAuto.delete(id);
         }
 
+        // From now on it goes by its own dates, brought by an import or not
+        if (set.brought && (!before || before.set !== setId)) {
+
+            set.created = setDate(set, "created");
+            set.brought = false;
+        }
+
         set.used = Date.now();
 
         if (!before || before.set !== setId) {
@@ -8046,7 +8088,8 @@
                 time = Math.max(time, was(x));
             }
 
-            if (how === "change") {
+            // A set brought by an import has changed nothing here yet
+            if (how === "change" && !set.brought) {
                 time = Math.max(time, (Number(set.added) || 0) / 1000, (Number(set.created) || 0) / 1000);
             }
 
@@ -59365,6 +59408,13 @@
         });
 
         // Worked out once for each set, not in every comparison
+        if (sort === "added" || sort === "created") {
+
+            for (const e of out) {
+                e.key = setDate(e.set, sort, e.songs);
+            }
+        }
+
         if (sort === "stars" || sort === "plays") {
 
             for (const e of out) {
@@ -59391,9 +59441,7 @@
                 return a.set.name.localeCompare(b.set.name);
             }
 
-            const k = sort === "created" ? "created" : "added";
-
-            return (b.set[k] || 0) - (a.set[k] || 0) || a.set.name.localeCompare(b.set.name);
+            return b.key - a.key || a.set.name.localeCompare(b.set.name);
         });
 
         return out;
@@ -59451,7 +59499,7 @@
             parts.push(plays + (plays === 1 ? " play" : " plays"));
         }
 
-        const day = setDay(setSortOf() === "created" ? entry.set.created : entry.set.added);
+        const day = setDay(setDate(entry.set, setSortOf() === "created" ? "created" : "added", entry.songs));
 
         if (day) {
             parts.push(day);
@@ -65227,7 +65275,7 @@
         setsPage.appendChild(withHint(setsOnRow, "Off, every song stands on its own in the list and the queue. The sets stay as they are. The Sets button for the button row does the same."));
         setsPage.appendChild(withHint(setsFoldRow, "On, a set's songs next to each other in Mureka's songs fold into one row under the set's name. Off, every song has its own row with the set's color, and the queue still keeps the sets together. Fold sets in the list's view menu does the same."));
         setsPage.appendChild(setPlaceRow);
-        setsPage.appendChild(makeHint("Where a set goes in Mureka's songs, newest first. Its latest change puts a set just made, or just given a song, first. Its newest song with trims as their original keeps a set, and a trimmed song, where the song trimmed was. As on Mureka a set goes where its newest song is on Mureka, a trimmed one as new as the trim."));
+        setsPage.appendChild(makeHint("Where a set goes in Mureka's songs, newest first. Its latest change puts a set just made, or just given a song, first, and an imported set where its newest song is. Its newest song with trims as their original keeps a set, and a trimmed song, where the song trimmed was. As on Mureka a set goes where its newest song is on Mureka, a trimmed one as new as the trim."));
         const setSuggestRow = makeBoolRow("Suggest a set for new songs",
             function () { return settings.setSuggest !== false; },
             function (v) { settings.setSuggest = v; });
@@ -65238,7 +65286,7 @@
 
         setsPage.appendChild(withHint(setOldRow, "Suggest similar songs offers a song made this many months or more before the oldest song in the set, but does not tick it. 0 ticks them as any other."));
         setsPage.appendChild(withHint(setSuggestRow, "New songs a load finds are offered for a set, the one they most likely belong to first: by title, lyrics, songs made together and the set a song last went into a short while ago."));
-        setsPage.appendChild(withHint(setSortRow, "Last added puts the set a song last went into first. Stars puts the set with the best song first, then by the mean of its songs' stars, and Plays the set played most, all its songs together. Done sets come after the others, folded together."));
+        setsPage.appendChild(withHint(setSortRow, "Last added puts the set a song last went into first, an imported set by its newest song. Stars puts the set with the best song first, then by the mean of its songs' stars, and Plays the set played most, all its songs together. Done sets come after the others, folded together."));
         setsPage.appendChild(makeLabel("Tidy up"));
         setsPage.appendChild(openSetsBtn);
         setsPage.appendChild(makeHint("The Sets view lists the sets, one row each. A tap opens a set, a long press shows what can be done with it: play it, rename it, color it, mark it done, merge it into another set or dissolve it."));
@@ -68065,7 +68113,7 @@
         for (const x of plan.setDefs) {
 
             if (!songSets.has(x.id)) {
-                songSets.set(x.id, cleanSet(Object.assign({}, x, { used: x.used || Date.now() })));
+                songSets.set(x.id, cleanSet(Object.assign({}, x, { used: x.used || Date.now(), brought: true })));
             }
         }
 
