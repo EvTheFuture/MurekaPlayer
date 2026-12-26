@@ -4,6 +4,13 @@
 
 In development.
 
+- **AirPlay among the web view's choices of where the music plays.** It was
+  found only behind a second tap on the Bluetooth choice. Now it is a choice
+  of its own, with the speaker's name while the music is there, and opens
+  the list of AirPlay speakers. (2.1.0.20)
+- **The icon stays while the choices are open.** On a narrow screen the web
+  view's button for where the music plays left an empty place in the header
+  while its choices were shown. (2.1.0.20)
 - **The badges at the top on two lines, not three.** With the AirPlay button
   there the badges no longer fitted beside the title and took a line of
   their own. Those that do not fit now go after the name on the line below.

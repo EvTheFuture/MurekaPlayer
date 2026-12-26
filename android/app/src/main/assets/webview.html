@@ -813,7 +813,7 @@
     }
 
     #bottom.compact #sound button {
-        padding: 12px 12px;
+        padding: 12px 9px;
     }
 
     #bottom.compact .chip {
@@ -2738,10 +2738,23 @@
         flex: 0 0 auto;
     }
 
-    .btPart {
-        font-weight: 600;
-        color: var(--muted);
-        margin-top: 4px;
+    /* The same popup for the AirPlay speakers, without what is Bluetooth's */
+    #btPop:not(.air) #apRows,
+    #btPop.air #btNote,
+    #btPop.air #btRows,
+    #btPop.air #btKeys {
+        display: none !important;
+    }
+
+    /* Only where the app can send to AirPlay speakers */
+    #sound:not(.air) #soundAir {
+        display: none !important;
+    }
+
+    /* Stands in for the button while its choices are open, see the phone
+       layout */
+    #soundNow {
+        display: none;
     }
 
     #plRows,
@@ -7176,7 +7189,7 @@
     }
 
     /* Where the music plays is one button showing the choice made, a tap
-       opens the three choices under it and a choice closes them again */
+       opens the choices under it and a choice closes them again */
     html.phone #sound {
         border: none;
         border-radius: 0;
@@ -7199,6 +7212,20 @@
         border-radius: 12px;
         background: var(--card);
         box-shadow: 0 8px 30px rgba(0, 0, 0, 0.6);
+    }
+
+    /* The choices leave the button's place while open, so its icon is kept
+       there, in the accent. A tap on it closes them */
+    html.phone #sound.open + #soundNow {
+        grid-row: 1;
+        grid-column: 3;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 40px;
+        height: 40px;
+        color: var(--accent);
+        cursor: pointer;
     }
 
     html.phone #sound.open button {
@@ -8191,10 +8218,12 @@
         </div>
         <button class="soundIco" id="volBtn" type="button" data-icon="speaker" aria-label="Volume" title="Volume"></button>
         <div id="sound">
-            <button id="soundPhone" type="button" class="on" data-icon="bluetooth" data-name="Android device / Bluetooth" aria-label="Music on the Android device or Bluetooth, tap again, hold or right click for its speakers" title="Music on the Android device or Bluetooth, tap again, hold or right click for its speakers"></button>
+            <button id="soundPhone" type="button" class="on" data-icon="bluetooth" data-name="Android device / Bluetooth" aria-label="Music on the Android device or Bluetooth, tap again, hold or right click for its Bluetooth devices" title="Music on the Android device or Bluetooth, tap again, hold or right click for its Bluetooth devices"></button>
+            <button id="soundAir" type="button" data-icon="airplay" data-name="AirPlay speakers" aria-label="AirPlay speakers" title="AirPlay speakers"></button>
             <button id="soundCar" type="button" data-icon="browser" data-name="This browser" aria-label="Music in this browser" title="Music in this browser"></button>
             <button id="soundNone" type="button" data-icon="speakerOff" data-name="No music in this browser" aria-label="No music in this browser" title="No music in this browser, the Android device and other browsers are left alone"></button>
         </div>
+        <span id="soundNow" aria-hidden="true"></span>
         <div id="midBar">
             <span id="badges">
                 <span id="whoName"></span>
@@ -8307,17 +8336,15 @@
 <div id="btPop">
     <div id="btBox">
         <div id="btTop">
-            <span id="btTitle">Speakers</span>
+            <span id="btTitle">Bluetooth devices</span>
             <button class="chip iconOnly" id="btClose" type="button" data-icon="close" aria-label="Close" title="Close"></button>
         </div>
         <div id="btLists">
-            <div class="btPart">Bluetooth</div>
             <div id="btNote"><span id="btNoteText"></span><button class="chip ring" id="btOn" type="button">Switch on</button><button class="chip" id="btHelper" type="button">Start the helper</button></div>
             <div id="btRows"></div>
-            <div class="btPart">AirPlay</div>
             <div id="apRows"></div>
         </div>
-        <label id="btKeys"><input type="checkbox" id="btKeysBox"><span>Media keys on this computer<small>While this page is open, the computer's play, pause, skip and seek keys work the music on the phone, and the computer shows the playing song</small></span></label>
+        <label id="btKeys"><input type="checkbox" id="btKeysBox"><span>Media keys on this computer<small>While this page is open, the computer's play, pause, skip and seek keys work the music on the Android device, and the computer shows the playing song</small></span></label>
     </div>
 </div>
 <div id="crPop">
@@ -20636,10 +20663,18 @@
         }
         const dual = carAudio && s.dual === true;
 
-        $("soundPhone").classList.toggle("on", (!carAudio || dual) && !localMute);
+        const atSpeaker = !!(s && s.airPlay);
+
+        $("soundPhone").classList.toggle("on", (!carAudio || dual) && !atSpeaker && !localMute);
+        $("soundAir").classList.toggle("on", atSpeaker && !localMute);
         $("soundCar").classList.toggle("on", carAudio && !localMute);
         $("soundNone").classList.toggle("on", localMute);
         $("soundNone").classList.toggle("off", alone && !localMute);
+
+        if ($("sound").classList.contains("open")) {
+            paintSoundNow();
+        }
+
         paintVolIcon();
         statusLine.setText(online ? (s && s.status ? s.status : "") : "Not connected to the Android device");
         $("signin").style.display = online && s && s.signedIn === "no" ? "block" : "none";
@@ -34983,10 +35018,11 @@
     // phone otherwise. The app tells, from where Android sends media
     function paintPhoneSound(s) {
 
+        const can = !!(s && s.airPlayOk);
         const air = s && s.airPlay ? String(s.airPlay) : "";
-        const bt = !!(s && s.btOut) && !air;
-        const name = air || (bt && s.btName ? String(s.btName) : "");
-        const key = bt + "|" + air + "|" + name + "|" + (hasSession && keysHere);
+        const bt = !!(s && s.btOut);
+        const name = bt && s.btName ? String(s.btName) : "";
+        const key = bt + "|" + can + "|" + air + "|" + name + "|" + (hasSession && keysHere);
         const btn = $("soundPhone");
 
         if (key === phoneSoundKey) {
@@ -34994,17 +35030,36 @@
         }
 
         phoneSoundKey = key;
-        setIcon(btn, air ? "airplay" : (bt ? "bluetooth" : "phone"));
-        btn.dataset.name = air ? "AirPlay, " + air : bt ? (name ? "Bluetooth, " + name : "Bluetooth") : "Android device";
-        btn.title = (air ? "Music on the AirPlay speaker " + air
-            : (bt ? "Music on Bluetooth" + (name ? ", " + name : "") : "Music on the Android device"))
-            + ", tap again, hold or right click for its speakers"
+
+        const airBtn = $("soundAir");
+
+        $("sound").classList.toggle("air", can);
+        airBtn.dataset.name = air ? "AirPlay, " + air : "AirPlay speakers";
+        airBtn.title = air ? "Music on the AirPlay speaker " + air + ", tap again for the speakers" : "AirPlay speakers";
+        airBtn.setAttribute("aria-label", airBtn.title);
+        setIcon(btn, bt ? "bluetooth" : "phone");
+        btn.dataset.name = bt ? (name ? "Bluetooth, " + name : "Bluetooth") : "Android device";
+        btn.title = (bt ? "Music on Bluetooth" + (name ? ", " + name : "") : "Music on the Android device")
+            + ", tap again, hold or right click for its Bluetooth devices"
             + (hasSession && keysHere ? ". Media keys on this computer are on" : "");
         btn.setAttribute("aria-label", btn.title);
     }
 
+    // The icon of the choice made, in the button's place while the choices
+    // are open under it
+    function paintSoundNow() {
+
+        const now = $("sound").querySelector("button.on .ico");
+
+        $("soundNow").textContent = "";
+
+        if (now) {
+            $("soundNow").appendChild(now.cloneNode(true));
+        }
+    }
+
     // On a phone where the music plays is one button. The first tap opens
-    // the three choices, caught before it reaches the choice showing, and
+    // the choices, caught before it reaches the choice showing, and
     // the tap on a choice goes through to it and closes them again
     $("sound").addEventListener("click", function (ev) {
 
@@ -35017,6 +35072,7 @@
             ev.stopPropagation();
             ev.preventDefault();
             $("sound").classList.add("open");
+            paintSoundNow();
             return;
         }
 
@@ -35044,16 +35100,27 @@
     let btHoldAt = null;
     let btHeld = false;
 
-    // The AirPlay speakers in the same popup, once it was opened
+    // The list of AirPlay speakers, once it was opened
     let airPlayView = null;
 
     function openBtPop() {
 
         btPopKey = null;
         $("btRows").textContent = "";
+        $("btPop").classList.remove("air");
+        $("btTitle").textContent = "Bluetooth devices";
         btNote("Reading the Android device's Bluetooth devices", false, false);
         $("btPop").style.display = "flex";
         readBt();
+    }
+
+    // The AirPlay speakers in the same popup
+    function openAirPop() {
+
+        clearTimeout(btReadTimer);
+        $("btPop").classList.add("air");
+        $("btTitle").textContent = "AirPlay speakers";
+        $("btPop").style.display = "flex";
 
         if (!airPlayView) {
 
@@ -36903,7 +36970,7 @@
 
         // Chosen already: a tap again opens the Android device's Bluetooth
         // devices, to connect another, as a hold or a right click does
-        if ($("soundPhone").classList.contains("on") && state && !state.carAudio) {
+        if ($("soundPhone").classList.contains("on") && state && !state.carAudio && !state.airPlay) {
 
             $("sound").classList.remove("open");
             openBtPop();
@@ -36914,6 +36981,11 @@
         dualStop();
         audio.pause();
         send("carAudio", false);
+    });
+
+    // The AirPlay speakers, to choose one or to stop there
+    $("soundAir").addEventListener("click", function () {
+        openAirPop();
     });
 
     $("soundNone").addEventListener("click", function () {
