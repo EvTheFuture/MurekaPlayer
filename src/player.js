@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.18";
+    const VERSION = "2.1.0.19";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -55331,6 +55331,93 @@
         }, 800);
     }
 
+    // The badges beside the title, as many as fit there. The rest go on the
+    // line below, after the name, rather than on a line of their own. Done
+    // again when a badge, the name's room or the buttons beside it change
+    const HEAD_BADGE_GAP = 6;
+
+    function fitHeadBadges(header, right, title, sub, names, badges) {
+
+        const fit = function () {
+
+            const room = title.clientWidth;
+
+            if (room <= 0) {
+                return;
+            }
+
+            let used = 0;
+            let below = false;
+
+            for (const el of names) {
+                used += el.offsetWidth + HEAD_BADGE_GAP;
+            }
+
+            const top = [];
+            const low = [];
+
+            for (const el of badges) {
+
+                // A hidden one takes no room and stays with those before it
+                const wide = el.offsetWidth;
+
+                if (wide > 0) {
+
+                    used += wide + HEAD_BADGE_GAP;
+                    below = below || used - HEAD_BADGE_GAP + 1 > room;
+                }
+
+                (below ? low : top).push(el);
+            }
+
+            // Moved only when it is to be elsewhere, so a tap on a badge is
+            // not lost to a move that changes nothing
+            for (const el of top) {
+
+                if (el.parentNode !== title) {
+                    title.insertBefore(el, sub);
+                }
+            }
+
+            for (const el of low) {
+
+                if (el.parentNode !== sub) {
+                    sub.appendChild(el);
+                }
+            }
+
+            // Each line in the badges' own order
+            for (const list of [top, low]) {
+
+                for (let i = 1; i < list.length; i++) {
+
+                    if (list[i - 1].nextSibling !== list[i]) {
+                        list[i - 1].after(list[i]);
+                    }
+                }
+            }
+        };
+
+        if (window.ResizeObserver) {
+
+            const seen = new ResizeObserver(fit);
+
+            seen.observe(header);
+            seen.observe(right);
+        }
+
+        if (window.MutationObserver) {
+
+            const seen = new MutationObserver(fit);
+
+            for (const el of badges) {
+                seen.observe(el, { attributes: true, attributeFilter: ["style"], childList: true, characterData: true, subtree: true });
+            }
+        }
+
+        fit();
+    }
+
     // Build the floating control panel
     function buildPanel() {
 
@@ -55364,8 +55451,12 @@
         header.title = "Drag to move, click to minimize or expand";
 
         const headerTitle = document.createElement("div");
-        headerTitle.textContent = "Mureka Player";
+        const headerName = document.createElement("span");
+
+        headerName.textContent = "Mureka Player";
+        headerTitle.appendChild(headerName);
         headerTitle.classList.add("mp-bold");
+        headerTitle.style.cssText = "flex:1 1 auto;min-width:0";
 
         // Show the running version so an update is easy to confirm at a glance
         const versionEl = document.createElement("span");
@@ -55655,6 +55746,8 @@
 
         header.appendChild(headerTitle);
         header.appendChild(headerRight);
+        fitHeadBadges(header, headerRight, headerTitle, headerSub, [headerName, versionEl],
+            [quietBadgeEl, askWaitEl, offlineBadgeEl, msgBadgeEl, wifiBadgeEl].filter(Boolean));
         header.addEventListener("mousedown", startDrag);
         header.addEventListener("pointerdown", startMiniDrag);
 

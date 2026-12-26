@@ -4,6 +4,10 @@
 
 In development.
 
+- **The badges at the top on two lines, not three.** With the AirPlay button
+  there the badges no longer fitted beside the title and took a line of
+  their own. Those that do not fit now go after the name on the line below.
+  (2.1.0.19)
 - **AirPlay from the Android app.** The music sent to an AirPlay speaker,
   Snapcast's AirPlay source or shairport-sync for one, without sharing the
   screen. The new button at the top lists the speakers on the network, and
