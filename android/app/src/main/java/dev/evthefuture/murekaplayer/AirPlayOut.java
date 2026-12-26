@@ -1,0 +1,1103 @@
+/*
+ * Mureka Player - load and play all Mureka songs of an account
+ * Android host, the songs sent to an AirPlay speaker
+ *
+ * Copyright (C) 2026 EvTheFuture
+ * https://github.com/EvTheFuture/MurekaPlayer
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+
+package dev.evthefuture.murekaplayer;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+
+// Songs decoded one after the other into one unbroken stream to an AirPlay
+// speaker, and where in which song the speaker is. Plain Java, the files
+// and the decoder come from the owner
+final class AirPlayOut {
+
+    // The files, the decoder and who is told
+    interface Owner {
+
+        InputStream open(String url) throws IOException;
+
+        Decoder decoder(int hz, int channels) throws IOException;
+
+        // First on the threads the sound depends on
+        void soundThread();
+
+        void note(String text);
+
+        // The speaker is gone for good, nothing more is sent
+        void lost(String why);
+    }
+
+    // MP3 frames in, sound in stereo out, 16 bits
+    interface Decoder {
+
+        // Samples it leaves out at the start
+        int leaves();
+
+        // One frame in, or null for no more. What came out, perhaps nothing
+        short[] feed(byte[] frame) throws IOException;
+
+        void close();
+    }
+
+    // Where the speaker is
+    static final class Now {
+
+        String url = "";
+
+        // Seconds into the song. Before from, the song has not begun to be
+        // heard yet. It moves on by itself when going
+        double at;
+        double from;
+        boolean going;
+        boolean waiting;
+    }
+
+    private static final int RATE = RaopSession.RATE;
+
+    // Sound decoded ahead, and how much there has to be to begin
+    private static final int AHEAD = RATE * 8;
+    private static final int BEGIN = RATE / 4;
+
+    // Frames decoded before the place asked for, which the sound of an MP3
+    // frame may lean on
+    private static final int RUN_UP = 10;
+
+    // The rest of a song longer than this is not waited for
+    private static final int REST_MAX = RATE * 4;
+
+    // What a receiver has already handed on is played before the new start,
+    // up to this much, which would make everything after it late. The new
+    // start waits for it
+    private static final long DRAIN_NS = 400000000L;
+
+    private static final int KEEP_SONGS = 3;
+    private static final long IDLE_MS = 60000;
+    private static final int TRIES = 3;
+
+    private static final class Item {
+
+        final Mp3Song song;
+        final long from;
+        final String title;
+        final String artist;
+        boolean decoded;
+
+        Item(Mp3Song song, long from, String title, String artist) {
+
+            this.song = song;
+            this.from = from;
+            this.title = title;
+            this.artist = artist;
+        }
+    }
+
+    // From this frame of the stream on, this song from this place, or a
+    // silence that stands still there
+    private static final class Mark {
+
+        long frame;
+        Item item;
+        long place;
+        boolean still;
+    }
+
+    private final Owner owner;
+    private final InetAddress host;
+    private final int port;
+    private final int latency;
+
+    // Requests to the speaker, one after the other
+    private final ExecutorService work = Executors.newSingleThreadExecutor(r -> {
+
+        Thread t = new Thread(r, "airplay-work");
+
+        t.setDaemon(true);
+        return t;
+    });
+
+    private final Object lock = new Object();
+    private final Map<String, Mp3Song> songs = new LinkedHashMap<>();
+    private final List<Item> items = new ArrayList<>();
+    private final List<Mark> marks = new ArrayList<>();
+    private final short[] ring = new short[(AHEAD + RATE) * 2];
+    private long ringIn;
+    private long ringOut;
+
+    // Which item each part of the ring belongs to, and its first place
+    private final List<Mark> ringMarks = new ArrayList<>();
+
+    private volatile RaopSession session;
+
+    // When what was sent before the last start is played. Used on the work
+    // thread
+    private long drained;
+    private int round;
+    private boolean playing;
+    private boolean begun;
+    private boolean closed;
+    private Item wanted;
+    private float volume = 50;
+    private long pausedAt;
+    private double heldAt;
+
+    AirPlayOut(Owner owner, InetAddress host, int port, int latencyFrames) {
+
+        this.owner = owner;
+        this.host = host;
+        this.port = port;
+        this.latency = latencyFrames;
+
+        Thread t = new Thread(this::decodeAll, "airplay-decode");
+
+        t.setDaemon(true);
+        t.start();
+    }
+
+    // Reach the speaker. Waits for the network
+    void open(float pct) throws IOException {
+
+        synchronized (lock) {
+            volume = pct;
+        }
+
+        connect();
+    }
+
+    private void connect() throws IOException {
+
+        RaopSession[] mine = new RaopSession[1];
+
+        RaopSession s = new RaopSession(host, port, latency, new RaopSession.Source() {
+
+            @Override
+            public boolean read(long frame, byte[] pcm) {
+                return give(mine[0], frame, pcm);
+            }
+
+            @Override
+            public void silent(long frame) {
+                quiet(mine[0], frame);
+            }
+        }, new RaopSession.Listener() {
+
+            @Override
+            public void sending() {
+                owner.soundThread();
+            }
+
+            @Override
+            public void lost(String why, boolean hungUp) {
+                gone(mine[0], why, hungUp);
+            }
+        });
+
+        mine[0] = s;
+        s.open();
+
+        float pct;
+
+        synchronized (lock) {
+
+            if (closed) {
+
+                s.close();
+                throw new IOException("closed meanwhile");
+            }
+
+            session = s;
+            pct = volume;
+        }
+
+        s.volume(pct);
+    }
+
+    private void later(Runnable r) {
+
+        try {
+            work.execute(r);
+        } catch (RejectedExecutionException e) {
+            // Closed
+        }
+    }
+
+    // Fetch a song that is about to be played
+    void ready(String url) {
+        song(url);
+    }
+
+    private Mp3Song song(String url) {
+
+        Mp3Song s;
+
+        synchronized (lock) {
+
+            s = songs.remove(url);
+
+            if (s != null && !s.broken()) {
+
+                songs.put(url, s);
+                return s;
+            }
+
+            s = new Mp3Song(url);
+            songs.put(url, s);
+
+            while (songs.size() > KEEP_SONGS) {
+                songs.remove(songs.keySet().iterator().next());
+            }
+        }
+
+        final Mp3Song mine = s;
+        Thread t = new Thread(() -> {
+
+            String why = null;
+
+            try (InputStream in = owner.open(url)) {
+                mine.load(in);
+            } catch (IOException | RuntimeException e) {
+                why = String.valueOf(e.getMessage());
+            }
+
+            mine.end(why);
+
+            if (why != null) {
+                owner.note("the song could not be read, " + why);
+            }
+
+            synchronized (lock) {
+                lock.notifyAll();
+            }
+        }, "airplay-load");
+
+        t.setDaemon(true);
+        t.start();
+        return s;
+    }
+
+    // Play a song from a place in it. When it follows the one before, that
+    // one is heard to its end first, otherwise the speaker goes quiet at
+    // once and starts here
+    void play(String url, String title, String artist, double at, boolean follows) {
+
+        Mp3Song s = song(url);
+        Item item = new Item(s, Math.max(0, Math.round(at * RATE)), title, artist);
+        int mine;
+
+        synchronized (lock) {
+
+            if (closed) {
+                return;
+            }
+
+            if (follows && playing && begun && wanted != null && restOf(wanted) <= REST_MAX) {
+
+                wanted = item;
+                items.add(item);
+                lock.notifyAll();
+                later(() -> name(item));
+                return;
+            }
+
+            mine = ++round;
+            wanted = item;
+            playing = true;
+            begun = false;
+            heldAt = at;
+            clear();
+            items.add(item);
+            lock.notifyAll();
+        }
+
+        later(() -> begin(item, mine));
+    }
+
+    // What is left of a song that is on its way, in frames. Called with lock
+    private long restOf(Item item) {
+
+        long total = item.song.samples();
+
+        if (total < 0) {
+            return Long.MAX_VALUE;
+        }
+
+        long end = total * RATE / Math.max(1, item.song.hz());
+
+        for (int i = marks.size() - 1; i >= 0; i--) {
+
+            Mark m = marks.get(i);
+
+            if (m.item == item) {
+
+                RaopSession s = session;
+
+                return end - (m.still || s == null ? m.place : m.place + Math.max(0, s.frameNow() - m.frame));
+            }
+        }
+
+        return end - item.from;
+    }
+
+    // Nothing decoded and nothing to decode. Called with lock
+    private void clear() {
+
+        items.clear();
+        marks.clear();
+        ringMarks.clear();
+        ringOut = ringIn;
+        lock.notifyAll();
+    }
+
+    private void begin(Item item, int mine) {
+
+        try {
+
+            RaopSession s = session;
+
+            if (s != null && s.isOpen()) {
+
+                if (s.running()) {
+
+                    s.flush();
+                    drained = System.nanoTime() + DRAIN_NS;
+                }
+            } else {
+                connect();
+            }
+
+            // Enough decoded before the first of it goes, so the start has
+            // no holes
+            synchronized (lock) {
+
+                while (!closed && mine == round && (ringIn - ringOut < BEGIN && !item.decoded
+                    || System.nanoTime() < drained)) {
+
+                    lock.wait(Math.max(1, Math.min(500, (drained - System.nanoTime()) / 1000000 + 1)));
+                }
+
+                if (closed || mine != round || !playing) {
+                    return;
+                }
+
+                begun = true;
+                s = session;
+            }
+
+            if (s != null) {
+                s.start();
+            }
+
+            name(item);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (IOException e) {
+
+            synchronized (lock) {
+
+                if (closed || mine != round) {
+                    return;
+                }
+            }
+
+            again(String.valueOf(e.getMessage()), mine);
+        }
+    }
+
+    private void name(Item item) {
+
+        RaopSession s = session;
+
+        if (s == null || !s.isOpen()) {
+            return;
+        }
+
+        try {
+            s.title(item.title, item.artist, "");
+        } catch (IOException e) {
+            owner.note("the song's name was not taken, " + e.getMessage());
+        }
+    }
+
+    // Quiet at once. Answers with the place that was heard last
+    double pause() {
+
+        double at;
+
+        synchronized (lock) {
+
+            at = now().at;
+
+            if (!playing) {
+                return at;
+            }
+
+            round++;
+            playing = false;
+            begun = false;
+            heldAt = at;
+            pausedAt = System.nanoTime();
+            clear();
+        }
+
+        later(() -> {
+
+            RaopSession s = session;
+
+            synchronized (lock) {
+
+                if (playing) {
+                    return;
+                }
+            }
+
+            try {
+
+                if (s != null && s.running()) {
+
+                    s.flush();
+                    drained = System.nanoTime() + DRAIN_NS;
+                }
+            } catch (IOException e) {
+                owner.note("the pause was not taken, " + e.getMessage());
+            }
+        });
+        return at;
+    }
+
+    // Let the speaker go after a while without music, so others can have it
+    void idle() {
+
+        RaopSession s = session;
+
+        synchronized (lock) {
+
+            if (playing || s == null || pausedAt == 0 || System.nanoTime() - pausedAt < IDLE_MS * 1000000L) {
+                return;
+            }
+        }
+
+        later(() -> {
+
+            synchronized (lock) {
+
+                if (playing || session == null) {
+                    return;
+                }
+
+                session = null;
+            }
+
+            s.close();
+            owner.note("the speaker is let go until the music plays again");
+        });
+    }
+
+    void volume(float pct) {
+
+        synchronized (lock) {
+
+            volume = pct;
+        }
+
+        later(() -> {
+
+            RaopSession s = session;
+            float v;
+
+            synchronized (lock) {
+                v = volume;
+            }
+
+            // Several moves in a row send the last one only
+            if (v != pct || s == null || !s.isOpen()) {
+                return;
+            }
+
+            try {
+                s.volume(v);
+            } catch (IOException e) {
+                owner.note("the volume was not taken, " + e.getMessage());
+            }
+        });
+    }
+
+    // End it all
+    void close() {
+
+        RaopSession s;
+
+        synchronized (lock) {
+
+            closed = true;
+            playing = false;
+            round++;
+            clear();
+            s = session;
+            session = null;
+        }
+
+        later(() -> {
+
+            if (s != null) {
+                s.close();
+            }
+        });
+        work.shutdown();
+    }
+
+    // The session ended by itself
+    private void gone(RaopSession s, String why, boolean hungUp) {
+
+        int mine;
+        boolean on;
+
+        synchronized (lock) {
+
+            if (closed || s != session) {
+                return;
+            }
+
+            // The place it got to, for going on there
+            Now n = now();
+
+            if (!n.waiting) {
+                heldAt = wanted != null && wanted.song.url.equals(n.url) ? n.at : 0;
+            }
+
+            begun = false;
+            session = null;
+            on = playing;
+            mine = round;
+        }
+
+        // A speaker that hangs up was taken by somebody else or stopped, and
+        // is not taken back. Without music it is reached at the next Play
+        if (!on) {
+
+            owner.note(why + ", reached again at the next play");
+            return;
+        }
+
+        if (hungUp) {
+
+            end(why);
+            return;
+        }
+
+        later(() -> again(why, mine));
+    }
+
+    private void again(String why, int mine) {
+
+        String last = why;
+
+        for (int i = 0; i < TRIES; i++) {
+
+            Now at;
+            Item item;
+
+            synchronized (lock) {
+
+                if (closed || mine != round || !playing) {
+                    return;
+                }
+
+                at = now();
+                item = wanted;
+            }
+
+            // Nothing more to try with a speaker that says no
+            if (last.contains("password") || last.contains("something else")) {
+                break;
+            }
+
+            owner.note(last + ", trying again");
+            Io.sleep(1000L << i);
+
+            try {
+
+                connect();
+            } catch (IOException e) {
+
+                last = String.valueOf(e.getMessage());
+                continue;
+            }
+
+            if (item != null) {
+                play(item.song.url, item.title, item.artist, Math.max(0, at.url.equals(item.song.url) ? at.at : 0), false);
+            }
+
+            return;
+        }
+
+        end(last);
+    }
+
+    private void end(String why) {
+
+        synchronized (lock) {
+
+            if (closed) {
+                return;
+            }
+        }
+
+        close();
+        owner.lost(why);
+    }
+
+    // One block for the stream, from what is decoded
+    private boolean give(RaopSession s, long frame, byte[] pcm) {
+
+        synchronized (lock) {
+
+            if (s != session || !begun || ringIn - ringOut < RaopSession.FRAMES) {
+                return false;
+            }
+
+            Mark last = marks.isEmpty() ? null : marks.get(marks.size() - 1);
+
+            // Every song that begins in this block gets its mark
+            while (!ringMarks.isEmpty() && ringMarks.get(0).frame < ringOut + RaopSession.FRAMES) {
+
+                Mark r = ringMarks.remove(0);
+
+                last = mark(frame + (r.frame - ringOut), r.item, r.place, false);
+            }
+
+            if (last != null && last.still) {
+                mark(frame, last.item, last.place, false);
+            }
+
+            int at = (int) (ringOut % (ring.length / 2)) * 2;
+
+            for (int i = 0; i < RaopSession.FRAMES * 2; i++) {
+
+                short v = ring[at];
+
+                pcm[i * 2] = (byte) v;
+                pcm[i * 2 + 1] = (byte) (v >> 8);
+                at = at + 1 == ring.length ? 0 : at + 1;
+            }
+
+            ringOut += RaopSession.FRAMES;
+            lock.notifyAll();
+            return true;
+        }
+    }
+
+    // Called with lock
+    private Mark mark(long frame, Item item, long place, boolean still) {
+
+        Mark m = new Mark();
+
+        m.frame = frame;
+        m.item = item;
+        m.place = place;
+        m.still = still;
+        marks.add(m);
+
+        while (marks.size() > 64) {
+            marks.remove(0);
+        }
+
+        return m;
+    }
+
+    // A silent block went out: the place stands still from here
+    private void quiet(RaopSession s, long frame) {
+
+        synchronized (lock) {
+
+            if (s != session) {
+                return;
+            }
+
+            // Too little for a block and no song after it: the last
+            // hundredth of a second of a song is let go
+            Item end = items.isEmpty() ? null : items.get(items.size() - 1);
+
+            if (end == null || end.decoded) {
+
+                ringOut = ringIn;
+                ringMarks.clear();
+            }
+
+            Mark last = marks.isEmpty() ? null : marks.get(marks.size() - 1);
+
+            if (last != null && !last.still) {
+                mark(frame, last.item, last.place + frame - last.frame, true);
+            }
+        }
+    }
+
+    // Where the speaker is now
+    Now now() {
+
+        Now n = new Now();
+        RaopSession s = session;
+
+        synchronized (lock) {
+
+            Item item = wanted;
+
+            if (item == null) {
+                return n;
+            }
+
+            n.url = item.song.url;
+            n.at = heldAt;
+            n.from = heldAt;
+
+            if (!playing) {
+                return n;
+            }
+
+            if (!begun || s == null || marks.isEmpty()) {
+
+                n.waiting = true;
+                return n;
+            }
+
+            long heard = s.frameHeard();
+            Mark m = marks.get(0);
+
+            for (Mark x : marks) {
+
+                if (x.frame <= heard) {
+                    m = x;
+                }
+            }
+
+            n.url = m.item.song.url;
+            n.from = m.item.from / (double) RATE;
+            n.at = (m.place + (m.still ? 0 : heard - m.frame)) / (double) RATE;
+            n.going = !m.still;
+            return n;
+        }
+    }
+
+    // Seconds decoded and not sent yet
+    double ahead() {
+
+        synchronized (lock) {
+            return (ringIn - ringOut) / (double) RATE;
+        }
+    }
+
+    // Packets sent, sent again, and sent silent
+    long[] counts() {
+
+        RaopSession s = session;
+
+        return s == null ? new long[3] : new long[] { s.sentCount(), s.resentCount(), s.silentCount() };
+    }
+
+    // The decoding thread, one song after the other
+    private void decodeAll() {
+
+        owner.soundThread();
+
+        while (true) {
+
+            Item item = null;
+
+            try {
+
+                synchronized (lock) {
+
+                    while (!closed && item == null) {
+
+                        for (Item i : items) {
+
+                            if (!i.decoded && item == null) {
+                                item = i;
+                            }
+                        }
+
+                        if (item == null) {
+                            lock.wait();
+                        }
+                    }
+
+                    if (closed) {
+                        return;
+                    }
+                }
+
+                decode(item);
+            } catch (InterruptedException e) {
+                return;
+            } catch (IOException | RuntimeException e) {
+                owner.note("the song could not be decoded, " + e.getMessage());
+            }
+
+            synchronized (lock) {
+
+                if (item != null) {
+                    item.decoded = true;
+                }
+
+                lock.notifyAll();
+            }
+        }
+    }
+
+    // Called with lock
+    private boolean dropped(Item item) {
+        return closed || !items.contains(item);
+    }
+
+    private void decode(Item item) throws IOException, InterruptedException {
+
+        Mp3Song song = item.song;
+        int got;
+
+        while ((got = song.waitFrame(0, 500)) == 0) {
+
+            synchronized (lock) {
+
+                if (dropped(item)) {
+                    return;
+                }
+            }
+        }
+
+        if (got < 0) {
+            return;
+        }
+
+        int hz = song.hz();
+        int per = song.perFrame();
+        long target = item.from * hz / RATE + song.skip();
+        int first = (int) Math.max(0, target / per - RUN_UP);
+        Decoder decoder = owner.decoder(hz, song.channels());
+        Resample resample = hz == RATE ? null : new Resample(hz, RATE);
+
+        try {
+
+            long drop = target - (long) first * per - decoder.leaves();
+            long place = target - song.skip();
+            boolean marked = false;
+
+            for (int n = first; ; n++) {
+
+                while ((got = song.waitFrame(n, 500)) == 0) {
+
+                    synchronized (lock) {
+
+                        if (dropped(item)) {
+                            return;
+                        }
+                    }
+                }
+
+                short[] out = decoder.feed(got > 0 ? song.frame(n) : null);
+                int from = 0;
+                int count = out.length / 2;
+
+                if (drop > 0) {
+
+                    from = (int) Math.min(drop, count);
+                    drop -= from;
+                }
+
+                long total = song.samples();
+
+                // What the encoder added at the end is not music
+                if (total >= 0 && place + (count - from) > total) {
+                    count = from + (int) Math.max(0, total - place);
+                }
+
+                if (count > from) {
+
+                    place += count - from;
+
+                    short[] part = out;
+                    int partFrom = from;
+                    int partCount = count - from;
+
+                    if (resample != null) {
+
+                        part = resample.go(out, from, count - from);
+                        partFrom = 0;
+                        partCount = part.length / 2;
+                    }
+
+                    if (!put(item, part, partFrom, partCount, !marked)) {
+                        return;
+                    }
+
+                    marked = marked || partCount > 0;
+                }
+
+                if (got < 0) {
+                    return;
+                }
+            }
+        } finally {
+            decoder.close();
+        }
+    }
+
+    // Decoded sound into the ring, waiting for room. False when the item is
+    // not wanted any more
+    private boolean put(Item item, short[] pcm, int from, int count, boolean first) throws InterruptedException {
+
+        synchronized (lock) {
+
+            while (!dropped(item) && ringIn - ringOut + count > AHEAD) {
+                lock.wait();
+            }
+
+            if (dropped(item)) {
+                return false;
+            }
+
+            if (first && count > 0) {
+
+                Mark m = new Mark();
+
+                m.frame = ringIn;
+                m.item = item;
+                m.place = item.from;
+                ringMarks.add(m);
+            }
+
+            int at = (int) (ringIn % (ring.length / 2)) * 2;
+
+            for (int i = from * 2; i < (from + count) * 2; i++) {
+
+                ring[at] = pcm[i];
+                at = at + 1 == ring.length ? 0 : at + 1;
+            }
+
+            ringIn += count;
+            lock.notifyAll();
+            return true;
+        }
+    }
+
+    // From one sample rate to another, in stereo, with a filter that keeps
+    // what the new rate cannot hold out of it
+    static final class Resample {
+
+        private static final int TAPS = 32;
+
+        private final int up;
+        private final int down;
+        private final float[][] filter;
+        private float[] hold = new float[TAPS * 2];
+        private int held = TAPS / 2;
+        private long phase;
+
+        Resample(int from, int to) {
+
+            int a = from;
+            int b = to;
+
+            while (b != 0) {
+
+                int t = a % b;
+
+                a = b;
+                b = t;
+            }
+
+            up = to / a;
+            down = from / a;
+            filter = new float[up][TAPS];
+
+            double cut = Math.min(1, to / (double) from) * 0.94;
+
+            for (int p = 0; p < up; p++) {
+
+                double sum = 0;
+
+                for (int i = 0; i < TAPS; i++) {
+
+                    double x = i - TAPS / 2 + 1 - p / (double) up;
+                    double w = 0.5 + 0.5 * Math.cos(Math.PI * Math.max(-1, Math.min(1, x / (TAPS / 2.0))));
+                    double v = Math.abs(x) < 1e-9 ? cut : Math.sin(Math.PI * x * cut) / (Math.PI * x);
+
+                    filter[p][i] = (float) (v * w);
+                    sum += v * w;
+                }
+
+                for (int i = 0; i < TAPS; i++) {
+                    filter[p][i] /= (float) sum;
+                }
+            }
+        }
+
+        short[] go(short[] pcm, int from, int count) {
+
+            float[] all = new float[(held + count) * 2];
+
+            System.arraycopy(hold, 0, all, 0, held * 2);
+
+            for (int i = 0; i < count * 2; i++) {
+                all[held * 2 + i] = pcm[from * 2 + i];
+            }
+
+            int have = held + count;
+            short[] out = new short[(int) ((long) count * up / down + 2) * 2];
+            int n = 0;
+            int at = 0;
+
+            while (at + TAPS <= have && n + 2 <= out.length) {
+
+                float[] f = filter[(int) phase];
+                float l = 0;
+                float r = 0;
+
+                for (int i = 0; i < TAPS; i++) {
+
+                    l += all[(at + i) * 2] * f[i];
+                    r += all[(at + i) * 2 + 1] * f[i];
+                }
+
+                out[n++] = (short) Math.max(-32768, Math.min(32767, Math.round(l)));
+                out[n++] = (short) Math.max(-32768, Math.min(32767, Math.round(r)));
+                phase += down;
+                at += (int) (phase / up);
+                phase %= up;
+            }
+
+            held = have - at;
+            hold = new float[Math.max(TAPS, held) * 2];
+            System.arraycopy(all, at * 2, hold, 0, held * 2);
+
+            short[] exact = new short[n];
+
+            System.arraycopy(out, 0, exact, 0, n);
+            return exact;
+        }
+    }
+}

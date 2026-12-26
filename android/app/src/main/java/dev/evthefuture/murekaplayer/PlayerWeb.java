@@ -1148,6 +1148,58 @@ final class PlayerWeb {
             return BtWatch.devices(appContext);
         }
 
+        // The AirPlay speakers and what is going on with them, as JSON. "1"
+        // looks for more of them on the network
+        @JavascriptInterface
+        public String airPlayView(String look) {
+            return onMureka && appContext != null ? AirPlay.view(appContext, "1".equals(look)) : "{}";
+        }
+
+        // A speaker chosen, let go, added, set or forgotten, as JSON
+        @JavascriptInterface
+        public String airPlayAct(String json) {
+
+            if (!onMureka || appContext == null) {
+                return "{}";
+            }
+
+            try {
+                return AirPlay.act(appContext, new JSONObject(json));
+            } catch (JSONException | NullPointerException e) {
+                return "{}";
+            }
+        }
+
+        // The song the player plays now and from where, sent to the speaker
+        @JavascriptInterface
+        public void airPlayPlay(String json) {
+
+            if (onMureka && json != null) {
+                AirPlay.play(json);
+            }
+        }
+
+        // A song about to be played, fetched ahead
+        @JavascriptInterface
+        public void airPlayReady(String url) {
+
+            if (onMureka) {
+                AirPlay.ready(url);
+            }
+        }
+
+        // The speaker quiet at once. The place heard last in seconds, or -1
+        @JavascriptInterface
+        public double airPlayPause() {
+            return onMureka ? AirPlay.pause() : -1;
+        }
+
+        // Where in which song the speaker is, as JSON
+        @JavascriptInterface
+        public String airPlayNow() {
+            return onMureka ? AirPlay.now() : "{}";
+        }
+
         // The media volume lowered by about the dB given, as night mode goes
         // off. JSON with the step before, the step after and the highest
         @JavascriptInterface

@@ -443,6 +443,11 @@ final class SysVolume {
     // its whole sound again and the step stays as it is
     static void setFine(boolean on, float pct) {
 
+        // A level while the music is on an AirPlay speaker is the speaker's
+        if (on && pct >= 0 && AirPlay.volume(pct)) {
+            return;
+        }
+
         if (audio == null) {
             return;
         }
@@ -1525,7 +1530,7 @@ final class SysVolume {
     // Whether the phone's volume buttons move more steps one at a time: set, and
     // more steps on
     static boolean buttonsOn() {
-        return buttons && fineOn && audio != null;
+        return AirPlay.on() || buttons && fineOn && audio != null;
     }
 
     static void setButtons(boolean on) {
@@ -1543,13 +1548,22 @@ final class SysVolume {
 
     // More steps' level now in percent, -1 while off
     static float finePct() {
-        return fineOn ? finePct : -1;
+        return AirPlay.on() ? AirPlay.volume() : fineOn ? finePct : -1;
     }
 
     // A press of a volume button: more steps 1% up or down from the whole
     // percent nearest. Shown in the app's volume popup when the press came
     // with the app on screen
     static void nudge(int dir, boolean shown) {
+
+        if (AirPlay.nudge(dir)) {
+
+            if (shown) {
+                Hub.volKey();
+            }
+
+            return;
+        }
 
         if (!fineOn || audio == null) {
             return;
@@ -1577,6 +1591,10 @@ final class SysVolume {
     // One of Android's own steps up or down, for a script: with more steps
     // on, to the next whole step's percent, else the phone's step itself
     static void step(int dir) {
+
+        if (dir != 0 && AirPlay.nudge(Integer.signum(dir))) {
+            return;
+        }
 
         if (audio == null || dir == 0) {
             return;
@@ -1640,6 +1658,10 @@ final class SysVolume {
             o.put("buttons", buttons);
             o.put("max", max);
 
+            if (AirPlay.on()) {
+                o.put("airPlay", Math.round(AirPlay.volume()));
+            }
+
             // The output in use, a Bluetooth speaker by its address, for
             // the volume to try under that speaker in the sound profiles
             if (audio != null) {
@@ -1696,6 +1718,10 @@ final class SysVolume {
     // with absolute volume this travels on to the audio system
     static void set(int level) {
 
+        if (AirPlay.volume(level)) {
+            return;
+        }
+
         if (audio == null) {
             return;
         }
@@ -1729,7 +1755,7 @@ final class SysVolume {
     // highest step, or empty when nothing could be done
     static String lowerBy(float db) {
 
-        if (audio == null || !(db > 0)) {
+        if (audio == null || !(db > 0) || AirPlay.on()) {
             return "{}";
         }
 

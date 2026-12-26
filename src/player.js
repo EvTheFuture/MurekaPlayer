@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.17";
+    const VERSION = "2.1.0.18";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -5037,6 +5037,9 @@
             exportMurekaBpm: true,
             copyTypes: {},
             statsButton: false,
+
+            // The AirPlay speakers' button at the top, in the app
+            airPlayButton: true,
             syncRelay: "",
             syncName: "",
             syncShare: false,
@@ -5376,6 +5379,7 @@
                     exportMurekaBpm: parsed.exportMurekaBpm !== false,
                     copyTypes: cleanCopyTypes(parsed.copyTypes),
                     statsButton: parsed.statsButton === true,
+                    airPlayButton: parsed.airPlayButton !== false,
 
                     // Listening together: the relay, the name shown, and this
                     // device's own room with the key that holds it
@@ -18568,6 +18572,334 @@
     }
     // END SHARED stats
 
+    // BEGIN SHARED airplay
+    // Written by embed-webview.sh from src/shared/airplay.js. Change that
+    // file and run make embed, never the lines up to END SHARED airplay
+    // The AirPlay speakers as the player and the web view both show them:
+    // each with its place on the network and what it is doing, a button to
+    // play there or stop, and under Set up its delays. Below, a speaker
+    // added by its address. Shared by the player and the web view's page,
+    // src/shared/airplay.js, inlined into both by embed-webview.sh
+    //
+    // box: the element to fill. host: { view(), the speakers read as a
+    // promise, act(o), something done with one, answering the same }.
+    // Answers { start(), stop() }, read again while started
+    const AP_READ_MS = 1500;
+    const AP_DELAYS = [500, 1000, 1500, 2000, 2500];
+    const AP_LATE_STEP = 50;
+    const AP_LATE_MOST = 5000;
+    const AP_CSS = ""
+        + ".mp-ap{display:flex;flex-direction:column;gap:6px;text-align:left}"
+        + ".mp-ap-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;"
+        + "background:rgba(255,255,255,0.05)}"
+        + ".mp-ap-row.on{box-shadow:inset 0 0 0 2px " + ACCENT + "}"
+        + ".mp-ap-text{flex:1 1 9em;min-width:0}"
+        + ".mp-ap-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
+        + ".mp-ap-sub{font-size:12px;color:#999;overflow-wrap:anywhere}"
+        + ".mp-ap-acts{display:flex;gap:6px;flex:0 0 auto}"
+        + ".mp-ap-more{flex:1 1 100%;display:flex;flex-direction:column;gap:8px;padding-top:4px}"
+        + ".mp-ap-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px}"
+        + ".mp-ap-line span{flex:1 1 8em}"
+        + ".mp-ap-line b{min-width:64px;text-align:center;font-weight:600}"
+        + ".mp-ap-line select{background:#26262c;color:#fff;border:1px solid #3a3a42;border-radius:6px;padding:7px 8px;font-size:16px}"
+        + ".mp-ap-add{display:flex;gap:6px}"
+        + ".mp-ap-add input{flex:1 1 auto;min-width:0;background:#26262c;color:#fff;border:1px solid #3a3a42;border-radius:6px;"
+        + "padding:7px 8px;font-size:16px}"
+        + ".mp-ap-note{font-size:12px;color:#999;line-height:1.45}"
+        + ".mp-ap-note.bad{color:" + DANGER + "}";
+
+    function apView(box, host) {
+
+        if (!document.getElementById("mp-ap-style")) {
+
+            const style = document.createElement("style");
+
+            style.id = "mp-ap-style";
+            style.textContent = AP_CSS;
+            (document.head || document.documentElement).appendChild(style);
+        }
+
+        const note = document.createElement("div");
+        const rows = document.createElement("div");
+        const add = document.createElement("div");
+        const field = document.createElement("input");
+        let timer = 0;
+        let going = false;
+        let shown = "";
+        let opened = "";
+        let round = 0;
+
+        rows.className = "mp-ap";
+        box.classList.add("mp-ap");
+        note.className = "mp-ap-note";
+        add.className = "mp-ap-add";
+        field.type = "text";
+        field.placeholder = "Address, such as 10.0.0.1";
+        field.setAttribute("aria-label", "A speaker's address");
+        field.autocapitalize = "off";
+        field.autocomplete = "off";
+        field.spellcheck = false;
+        add.appendChild(field);
+        add.appendChild(uiBtn("Add", function () {
+
+            const host_ = field.value.trim();
+
+            if (host_) {
+
+                act({ what: "add", host: host_ });
+                field.value = "";
+            }
+        }, true));
+        field.addEventListener("keydown", function (ev) {
+
+            ev.stopPropagation();
+
+            if (ev.key === "Enter") {
+                add.lastChild.click();
+            }
+        });
+        box.textContent = "";
+        box.appendChild(rows);
+        box.appendChild(note);
+        box.appendChild(add);
+
+        // What was asked for, shown at once. An answer to an earlier read
+        // still on its way is passed over
+        function act(o) {
+
+            const mine = ++round;
+
+            Promise.resolve(host.act(o)).then(function (data) {
+
+                if (mine === round && data) {
+                    paint(data);
+                }
+
+                later(300);
+            }, function () {
+                later(300);
+            });
+        }
+
+        function read() {
+
+            const mine = ++round;
+
+            Promise.resolve(host.view()).then(function (data) {
+
+                if (going && mine === round) {
+                    paint(data || {});
+                }
+            }, function () {
+
+                if (going && mine === round && !shown) {
+                    say("The Android device did not answer", true);
+                }
+            }).then(function () {
+
+                if (mine === round) {
+                    later(AP_READ_MS);
+                }
+            });
+        }
+
+        function later(ms) {
+
+            clearTimeout(timer);
+
+            if (going) {
+                timer = setTimeout(read, ms);
+            }
+        }
+
+        function say(text, bad) {
+
+            note.textContent = text;
+            note.style.display = text ? "" : "none";
+            note.classList.toggle("bad", !!bad);
+        }
+
+        function paint(data) {
+
+            const key = JSON.stringify(data) + "|" + opened;
+
+            // Left alone with a list open under the finger
+            if (key === shown || rows.contains(document.activeElement) && document.activeElement.tagName === "SELECT") {
+                return;
+            }
+
+            shown = key;
+
+            const list = Array.isArray(data.speakers) ? data.speakers : [];
+
+            rows.textContent = "";
+
+            for (const s of list) {
+                rows.appendChild(row(s, data));
+            }
+
+            if (data.trouble) {
+                say(data.trouble, true);
+            } else if (data.finding && list.length === 0) {
+                say("Looking for speakers...");
+            } else if (list.length === 0) {
+                say("No AirPlay speakers were found on the network. One reached another way, over a VPN say, is added by its address.");
+            } else {
+                say("");
+            }
+        }
+
+        function row(s, data) {
+
+            const el = document.createElement("div");
+            const text = document.createElement("div");
+            const name = document.createElement("div");
+            const sub = document.createElement("div");
+            const acts = document.createElement("div");
+            const coming = data.connecting && s.key === data.key;
+            let how = s.found ? "On the network" : (s.typed ? "Added by its address" : "Not seen now");
+
+            if (s.on) {
+                how = "The music plays here";
+            } else if (coming) {
+                how = "Connecting...";
+            } else if (s.password) {
+                how = "Wants a password, which is not supported";
+            } else if (!s.fits) {
+                how = "Wants the sound encrypted, which is not supported";
+            }
+
+            el.className = "mp-ap-row" + (s.on ? " on" : "");
+            text.className = "mp-ap-text";
+            name.className = "mp-ap-name";
+            sub.className = "mp-ap-sub";
+            acts.className = "mp-ap-acts";
+            name.textContent = s.name;
+            sub.textContent = how + " \u00b7 " + s.host;
+            text.appendChild(name);
+            text.appendChild(sub);
+            el.appendChild(text);
+            el.appendChild(acts);
+
+            const main = uiBtn(s.on ? "Stop" : (coming ? "Cancel" : "Play here"), function () {
+                act(s.on || coming ? { what: "off" } : { what: "use", key: s.key });
+            }, s.on);
+
+            main.disabled = !s.on && !coming && !s.fits;
+
+            if (!s.on && !coming) {
+                main.classList.add("ring");
+            }
+
+            acts.appendChild(uiBtn(opened === s.key ? "Done" : "Set up", function () {
+
+                opened = opened === s.key ? "" : s.key;
+                paint(data);
+            }, true));
+            acts.appendChild(main);
+
+            if (opened === s.key) {
+                el.appendChild(more(s));
+            }
+
+            return el;
+        }
+
+        // A speaker's delays, and forgetting it
+        function more(s) {
+
+            const el = document.createElement("div");
+            const late = document.createElement("div");
+            const lateName = document.createElement("span");
+            const lateNow = document.createElement("b");
+            const delay = document.createElement("div");
+            const delayName = document.createElement("span");
+            const pick = document.createElement("select");
+            const why = document.createElement("div");
+            const move = function (by) {
+
+                const to = Math.max(0, Math.min(AP_LATE_MOST, (Number(s.late) || 0) + by));
+
+                s.late = to;
+                lateNow.textContent = to + " ms";
+                act({ what: "set", key: s.key, late: to });
+            };
+
+            el.className = "mp-ap-more";
+            late.className = "mp-ap-line";
+            delay.className = "mp-ap-line";
+            why.className = "mp-ap-note";
+            lateName.textContent = "Extra delay";
+            lateNow.textContent = (Number(s.late) || 0) + " ms";
+            late.appendChild(lateName);
+            late.appendChild(uiBtn("-", function () {
+                move(-AP_LATE_STEP);
+            }, true));
+            late.appendChild(lateNow);
+            late.appendChild(uiBtn("+", function () {
+                move(AP_LATE_STEP);
+            }, true));
+            delayName.textContent = "Sent ahead";
+            pick.setAttribute("aria-label", "Sent ahead");
+
+            for (const ms of AP_DELAYS) {
+
+                const o = document.createElement("option");
+
+                o.value = String(ms);
+                o.textContent = ms / 1000 + " s";
+                pick.appendChild(o);
+            }
+
+            pick.value = String(s.delay);
+            pick.addEventListener("change", function () {
+
+                pick.blur();
+                act({ what: "set", key: s.key, delay: Number(pick.value) });
+            });
+            delay.appendChild(delayName);
+            delay.appendChild(pick);
+            why.textContent = "Extra delay moves the waveform and the lyrics later, to where the sound is. Snapcast adds its own buffer, 1000 ms unless changed there. "
+                + "Sent ahead is how long the sound is on its way: longer survives a worse network, shorter answers Play and a skip sooner. "
+                + "Snapcast needs 1.5 s or more to have lost sound sent again.";
+            el.appendChild(late);
+            el.appendChild(delay);
+            el.appendChild(why);
+
+            if (s.kept) {
+
+                const foot = document.createElement("div");
+
+                foot.className = "mp-ap-line";
+                foot.appendChild(uiBtn("Forget", function () {
+
+                    opened = "";
+                    act({ what: "forget", key: s.key });
+                }, true));
+                el.appendChild(foot);
+            }
+
+            return el;
+        }
+
+        return {
+            start: function () {
+
+                going = true;
+                shown = "";
+                say("Looking for speakers...");
+                read();
+            },
+            stop: function () {
+
+                going = false;
+                round++;
+                clearTimeout(timer);
+            }
+        };
+    }
+    // END SHARED airplay
+
     // BEGIN SHARED menu
     // Written by embed-webview.sh from src/shared/menu.js. Change that
     // file and run make embed, never the lines up to END SHARED menu
@@ -22370,7 +22702,7 @@
 
         const fine = fineInfo();
 
-        if (fine.on !== true) {
+        if (fine.on !== true && !airPlayOn) {
             return;
         }
 
@@ -22407,12 +22739,13 @@
             volKeyEl._nums = nums;
         }
 
-        const pct = Math.max(0, Math.min(100, Number(fine.pct) || 0));
+        const pct = Math.max(0, Math.min(100, Number(airPlayOn ? fine.airPlay : fine.pct) || 0));
+        const numbers = settings.webVolumeNumbers === true && !airPlayOn;
 
         volKeyEl._now.textContent = pctText(pct) + " %";
         volKeyEl._fill.style.width = pct + "%";
-        volKeyEl._nums.textContent = settings.webVolumeNumbers === true ? fineNumbersText(fine) : "";
-        volKeyEl._nums.style.display = settings.webVolumeNumbers === true ? "" : "none";
+        volKeyEl._nums.textContent = numbers ? fineNumbersText(fine) : "";
+        volKeyEl._nums.style.display = numbers ? "" : "none";
         volKeyEl.style.display = "";
         volKeyEl.style.opacity = "1";
         clearTimeout(volKeyHide);
@@ -23369,6 +23702,7 @@
             iosAirPlayLook();
         });
         audioOn("playing", iosAirPlayLook);
+        installAirPlay(audioOn);
 
         // Music from the first play on, however the play came about
         audioOn("play", function () {
@@ -41401,6 +41735,23 @@
             add("Heard in", hostDual ? "A web view and here, in step" : "A web view, the Android device plays along silently");
         }
 
+        if (airPlayOn) {
+
+            const p = airPlayRead("airPlayNow");
+
+            add("Heard on", airPlayName + ", over AirPlay");
+
+            if (airPlayLeads()) {
+                sub("Behind the song's clock", Math.round(heardLag() * 1000) + " ms");
+            }
+
+            if (typeof p.sent === "number") {
+
+                sub("Decoded ahead", (Number(p.ahead) || 0).toFixed(1) + " s");
+                sub("Packets sent", p.sent + ", " + p.again + " sent again, " + p.silent + " silent");
+            }
+        }
+
         add("Time to first sound", trackHeardMs ? trackHeardMs + " ms" : "");
 
         if (audio && src) {
@@ -41413,7 +41764,7 @@
             add("Loaded", loaded + " %");
             add("Ready state", ["Nothing", "Metadata", "Current data", "Future data", "Enough data"][audio.readyState] || audio.readyState);
             add("Network state", ["Empty", "Idle", "Loading", "No source"][audio.networkState] || audio.networkState);
-            add("Volume", musicHushed() ? "Silent here, the web view sets its own" : Math.round((audio.volume || 0) * 100) + " %");
+            add("Volume", musicHushed() ? (airPlayOn ? "Silent here, the speaker sets its own" : "Silent here, the web view sets its own") : Math.round((audio.volume || 0) * 100) + " %");
 
             if (!musicHushed() && audio.muted) {
                 sub("Muted", "Yes");
@@ -44201,6 +44552,12 @@
     // sound profile, reaches the speaker that much later, Bluetooth more so,
     // as far as the engine tells. 0 when it plays on its own
     function heardLag() {
+
+        // On an AirPlay speaker, by where the app says it is
+        if (airPlayLeads()) {
+            return songClockAt() - airPlayPlace(false);
+        }
+
         return heardLagTold() + hearAdjust();
     }
 
@@ -44659,6 +45016,11 @@
         }
 
         if (audio && audio.src && isFinite(audio.duration) && audio.duration > 0) {
+
+            // On an AirPlay speaker, where the app says it is
+            if (airPlayLeads()) {
+                return { at: Math.max(0, Math.min(audio.duration, airPlayPlace(false))), length: audio.duration };
+            }
 
             const at = isFinite(audio.currentTime) ? audio.currentTime : 0;
 
@@ -45994,10 +46356,393 @@
         return hostCarAudio && !hostDual;
     }
 
+    // The music on an AirPlay speaker, sent there by the app, with the song
+    // here going on silently as the clock. The speaker's name, and whether
+    // the app was told of a song it plays now
+    let airPlayOn = false;
+    let airPlayName = "";
+    let airPlayGoing = false;
+
+    // The song the speaker was last told of, where it was to begin, and
+    // when a song last ended by itself, the next one then joined to it
+    let airPlayUrl = "";
+    let airPlayFrom = 0;
+    let airPlayEndedAt = 0;
+    let airPlayAgain = false;
+
+    // Since when the song here stands still with the speaker still on, and
+    // for how long at most, longer when it ended with none after it
+    let airPlayStillAt = 0;
+    const AIR_PLAY_STILL_MS = 2500;
+    const AIR_PLAY_LAST_MS = 9000;
+
+    // What the app last said of the speaker's place, with the page's time,
+    // see airPlayPlace
+    let airPlayPoint = null;
+    let airPlayTimer = 0;
+    const AIR_PLAY_READ_MS = 500;
+
+    // A song that ended this long ago at most is played out before the next
+    const AIR_PLAY_JOIN_MS = 6000;
+
+    // The song's clock and the speaker further apart than this without a
+    // move, it is sent anew, in seconds
+    const AIR_PLAY_APART_S = 8;
+
+    // Before the app knows how far the speaker is behind, in seconds
+    const AIR_PLAY_GUESS_S = 2;
+
     // The music here as good as silent: the browser alone heard, or beeps
     // only to set the delay by ear, the song going on silently under them
     function musicHushed() {
-        return phoneHushed() || hostBeepEvery > 0 && hostBeepOnly;
+        return phoneHushed() || airPlayOn || hostBeepEvery > 0 && hostBeepOnly;
+    }
+
+    // Whether the app can send the music to AirPlay speakers
+    function airPlayOffered() {
+        return !!window.MurekaHost && typeof window.MurekaHost.airPlayAct === "function";
+    }
+
+    function airPlayRead(name, arg) {
+
+        try {
+            return JSON.parse((arg === undefined ? window.MurekaHost[name]() : window.MurekaHost[name](arg)) || "{}") || {};
+        } catch (e) {
+            return {};
+        }
+    }
+
+    // The app says where the music goes: { on, name, why, lost }
+    function airPlayTold(o) {
+
+        const was = airPlayOn;
+
+        // Heard at a speaker until now, going on from that place
+        const place = airPlayLeads() ? airPlayPlace(false) : null;
+
+        airPlayOn = o.on === true;
+        airPlayName = String(o.name || "");
+        airPlayPoint = null;
+        airPlayGoing = false;
+        airPlayUrl = "";
+        clearInterval(airPlayTimer);
+        airPlayTimer = 0;
+
+        if (airPlayOn) {
+
+            if (hostBeepEvery) {
+                hostBeepSet(0);
+            }
+
+            hostCarAudio = false;
+            hostDual = false;
+            applyCarAudioVolume();
+            airPlaySpeed();
+            airPlayTimer = setInterval(airPlayLook, AIR_PLAY_READ_MS);
+            dbgLog("AirPlay", "the music goes to " + airPlayName);
+            showToast("Music plays on " + airPlayName, true);
+
+            if (audio && audio.src && !audio.paused && !isPriming()) {
+
+                airPlayBack(place);
+                airPlaySend(false);
+            }
+        } else {
+
+            // Lost on its own, the music does not start here for all to hear
+            if (was && o.lost && audio && !audio.paused) {
+                togglePlayPause();
+            }
+
+            airPlayBack(place);
+            applyCarAudioVolume();
+
+            if (o.why) {
+                showToast(String(o.why), false);
+            } else if (was) {
+                showToast("Music plays on the Android device", true);
+            }
+        }
+
+        paintAirPlayBtn();
+        updateSeekDisplay();
+        publishHostSoon();
+    }
+
+    // The song's clock back to the place that was heard, unless that is
+    // unknown or too far off to be right
+    function airPlayBack(place) {
+
+        if (place !== null && audio && isFinite(audio.currentTime)
+            && audio.currentTime > place && audio.currentTime - place < AIR_PLAY_APART_S) {
+            audio.currentTime = place;
+        }
+    }
+
+    // The speaker plays at the song's own speed only
+    function airPlaySpeed() {
+
+        if (airPlayOn && audio && audio.playbackRate !== 1) {
+
+            audio.playbackRate = 1;
+            showToast("AirPlay plays at the normal speed", true);
+        }
+    }
+
+    // The playing song sent from where its clock is. Joined to the one
+    // before when that ended by itself
+    function airPlaySend(follows) {
+
+        if (!airPlayOn || !currentSong || !audio) {
+            return;
+        }
+
+        const url = songUrl(currentSong);
+        const at = isFinite(audio.currentTime) ? audio.currentTime : 0;
+
+        // The same song once more: what the app says is of the round before
+        // until its place is a new one
+        airPlayAgain = follows && url === airPlayUrl;
+        airPlayUrl = url;
+        airPlayFrom = at;
+        airPlayGoing = true;
+        airPlayStillAt = 0;
+        airPlayPoint = null;
+
+        try {
+            window.MurekaHost.airPlayPlay(JSON.stringify({
+                url: url,
+                title: String(currentSong.title || ""),
+                artist: String(currentSong.stage_name || (currentSong.user && currentSong.user.stage_name) || ""),
+                at: at,
+                follows: follows
+            }));
+        } catch (e) {
+            dbgLog("AirPlay", "the app did not take the song, " + errText(e));
+        }
+
+        dbgLog("AirPlay", (follows ? "the next song follows, " : "sent from " + dbgNum(at) + ", ") + String(currentSong.title || ""));
+        airPlayLook();
+    }
+
+    // What the app knows of the speaker's place now
+    function airPlayLook() {
+
+        if (!airPlayOn || !airPlayGoing) {
+            return;
+        }
+
+        // Stopped here another way than by a pause, the speaker too
+        if (!audio || audio.paused) {
+
+            airPlayStillAt = airPlayStillAt || Date.now();
+
+            if (Date.now() - airPlayStillAt > (audio && audio.ended ? AIR_PLAY_LAST_MS : AIR_PLAY_STILL_MS)) {
+                airPlayQuiet();
+            }
+
+            return;
+        }
+
+        airPlayStillAt = 0;
+
+        const p = airPlayRead("airPlayNow");
+
+        if (airPlayAgain && p.url === airPlayUrl && p.at > airPlayFrom + 5) {
+
+            airPlayPoint = null;
+            return;
+        }
+
+        airPlayAgain = false;
+
+        if (typeof p.at === "number") {
+            airPlayPoint = { url: p.url, at: p.at, from: p.from, going: p.going === true, waiting: p.waiting === true, page: performance.now() };
+        }
+    }
+
+    // Where in the playing song the speaker is. Before the start has come
+    // out of it, the place it starts from, or raw how far before that it is
+    function airPlayPlace(raw) {
+
+        const p = airPlayPoint;
+        let at = airPlayFrom - AIR_PLAY_GUESS_S;
+
+        if (p && p.url === airPlayUrl && !p.waiting) {
+            at = p.at + (p.going ? (performance.now() - p.page) / 1000 : 0);
+        }
+
+        return raw ? at : Math.max(airPlayFrom, at);
+    }
+
+    // Whether the song's place is the speaker's to tell
+    function airPlayLeads() {
+        return airPlayOn && airPlayGoing && !!audio && !audio.paused;
+    }
+
+    // What the song here does is done at the speaker too. on: listens on
+    // the song's own element
+    function installAirPlay(on) {
+
+        // Fetched as it loads here, not first when it plays. Another song
+        // asked for in the middle of one, the speaker is quiet at once
+        on("loadstart", function () {
+
+            if (airPlayOn && airPlayGoing && Date.now() - airPlayEndedAt > AIR_PLAY_JOIN_MS) {
+                airPlayQuiet();
+            }
+
+            setTimeout(function () {
+
+                if (airPlayOn && currentSong && !isPriming()) {
+
+                    try {
+                        window.MurekaHost.airPlayReady(songUrl(currentSong));
+                    } catch (e) {
+                        // Fetched when it plays
+                    }
+                }
+            }, 0);
+        });
+
+        on("playing", function () {
+
+            if (!airPlayOn || isPriming() || !currentSong) {
+                return;
+            }
+
+            const joined = airPlayGoing && Date.now() - airPlayEndedAt < AIR_PLAY_JOIN_MS && audio.currentTime < 1;
+
+            // On after a wait for more of the file: the speaker has its own
+            if (!joined && airPlayGoing && airPlayUrl === songUrl(currentSong)
+                && Math.abs(audio.currentTime - airPlayPlace(false)) < AIR_PLAY_APART_S) {
+                return;
+            }
+
+            airPlayEndedAt = 0;
+            airPlaySend(joined);
+        });
+
+        on("seeked", function () {
+
+            if (airPlayOn && airPlayGoing && !audio.paused && !isPriming()) {
+                airPlaySend(false);
+            }
+        });
+
+        on("ended", function () {
+
+            if (!isPriming()) {
+                airPlayEndedAt = Date.now();
+            }
+        });
+
+        on("ratechange", airPlaySpeed);
+
+        // Quiet at once, and the song's clock back to where it was heard
+        on("pause", function () {
+
+            if (!airPlayOn || !airPlayGoing || isPriming() || switchingTrack || heldReleasing || audio.ended) {
+                return;
+            }
+
+            airPlayStop();
+        });
+    }
+
+    // The speaker quiet at once. Answers the place it had got to, or -1
+    function airPlayQuiet() {
+
+        airPlayGoing = false;
+        airPlayPoint = null;
+
+        try {
+            return Number(window.MurekaHost.airPlayPause());
+        } catch (e) {
+            return -1;
+        }
+    }
+
+    function airPlayStop() {
+
+        const p = airPlayRead("airPlayNow");
+        const here = p.url === airPlayUrl && !p.waiting && !(airPlayAgain && p.at > airPlayFrom + 5);
+        const at = airPlayQuiet();
+
+        if (audio && isFinite(audio.currentTime)) {
+
+            // The song before was still heard, so this one has not begun
+            const to = here && at >= 0 ? Math.min(at, audio.currentTime) : airPlayFrom;
+
+            dbgLog("AirPlay", "paused where it was heard, " + dbgNum(to) + ", the song's clock at " + dbgNum(audio.currentTime));
+            audio.currentTime = Math.max(airPlayFrom, to);
+        }
+    }
+
+    // The header's button, bright while the music is on a speaker
+    let airPlayBtn = null;
+    let airPlayEl = null;
+    let airPlayView = null;
+
+    function paintAirPlayBtn() {
+
+        if (!airPlayBtn) {
+            return;
+        }
+
+        airPlayBtn.style.display = airPlayOffered() && (settings.airPlayButton !== false || airPlayOn) ? "inline-flex" : "none";
+        airPlayBtn.style.color = airPlayOn ? ACCENT : "#aaa";
+        airPlayBtn.title = airPlayOn ? "Music plays on " + airPlayName : "AirPlay speakers";
+    }
+
+    function openAirPlay() {
+
+        if (!panelEl) {
+            return;
+        }
+
+        if (!airPlayEl) {
+
+            airPlayEl = document.createElement("div");
+            airPlayEl.style.cssText = "position:absolute;inset:0;background:rgba(0,0,0,0.6);display:flex;align-items:center;"
+                + "justify-content:center;padding:12px;box-sizing:border-box;z-index:12";
+            airPlayEl.setAttribute("data-mureka-notice", "1");
+
+            const card = document.createElement("div");
+            const list = document.createElement("div");
+
+            card.appendChild(uiHead("AirPlay", [uiBtn("Close", closeAirPlay)]).el);
+            card.className = "mp-ui-card";
+            card.style.maxHeight = "100%";
+            list.style.overflowY = "auto";
+            card.appendChild(list);
+            airPlayView = apView(list, {
+                view: function () {
+                    return Promise.resolve(airPlayRead("airPlayView", "1"));
+                },
+                act: function (o) {
+                    return Promise.resolve(airPlayRead("airPlayAct", JSON.stringify(o)));
+                }
+            });
+            airPlayEl.appendChild(card);
+            swipeDownCloses(airPlayEl, card, closeAirPlay);
+            airPlayEl.addEventListener("click", function (ev) {
+
+                if (ev.target === airPlayEl) {
+                    closeAirPlay();
+                }
+            });
+        }
+
+        panelEl.appendChild(airPlayEl);
+        airPlayEl.style.display = "flex";
+        airPlayView.start();
+    }
+
+    function closeAirPlay() {
+
+        airPlayView.stop();
+        airPlayEl.style.display = "none";
     }
 
     // Beeps to set the delay of Play on both by ear, asked for by a browser:
@@ -46290,7 +47035,7 @@
 
             // Stopped with a queue kept, its length: Stop then asks to clear it
             stoppedQueue: stoppedQueueLength(),
-            position: hasAudio ? songClockAt() : times.at,
+            position: airPlayLeads() ? airPlayPlace(true) : (hasAudio ? songClockAt() : times.at),
             duration: duration,
             rating: song ? getRating(song) : null,
             liked: song ? song.is_liked === true : false,
@@ -46450,7 +47195,12 @@
             // How long after its play head this phone's sound is heard, its
             // way out, Bluetooth say, as the sound engine tells it, for a
             // browser heard at once to keep in step
-            heardMs: Math.round(heardLag() * 1000),
+            heardMs: airPlayLeads() ? 0 : Math.round(heardLag() * 1000),
+
+            // The music on an AirPlay speaker, its name, and where the song
+            // begins there: until it is heard the place stands there
+            airPlay: airPlayOn ? airPlayName || "AirPlay" : "",
+            heardFrom: airPlayLeads() ? airPlayFrom : 0,
 
             // What Android adds for its way out over that, Bluetooth with
             // the speaker's own delay, and all it tells for it
@@ -52819,7 +53569,7 @@
 
         const playing = !!(audio && audio.src && !audio.paused);
         const id = currentSong ? String(currentSong.song_id) : "";
-        const key = hostCarAudio + "|" + hostDual + "|" + playing + "|" + id;
+        const key = hostCarAudio + "|" + hostDual + "|" + airPlayOn + "|" + playing + "|" + id;
         const now = Date.now();
 
         if (key === sessionWritten && now - sessionWrittenAt < (playing ? 3000 : 30000)) {
@@ -52833,7 +53583,10 @@
             localStorage.setItem(SESSION_KEY, JSON.stringify({
                 carAudio: hostCarAudio,
                 dual: hostDual,
-                playing: playing,
+
+                // At an AirPlay speaker, which a new start does not take
+                // up, it is not to go on here for all to hear
+                playing: playing && !airPlayOn,
                 id: id,
                 time: audio && audio.src && isFinite(audio.currentTime) ? audio.currentTime : 0,
                 at: now
@@ -53698,7 +54451,14 @@
 
                 selectCreator(id, known ? known.stage_name : "");
             }
+        } else if (cmd === "airPlay") {
+            airPlayTold(arg && typeof arg === "object" ? arg : {});
         } else if (cmd === "carAudio") {
+
+            // Heard in a browser or here again, no longer at a speaker
+            if (airPlayOn) {
+                airPlayRead("airPlayAct", JSON.stringify({ what: "off" }));
+            }
 
             // "both" heard in the browser and here at once. From a browser
             // { mode, who, all }: the browser asking, which alone starts
@@ -53868,6 +54628,16 @@
             hostDual = resumeAfterUpdate.dual === true;
             applyCarAudioVolume();
             dbgLog("App", "Updated, the music stays in the browser");
+        }
+
+        // The page loaded again with the app still at an AirPlay speaker
+        if (airPlayOffered()) {
+
+            const air = airPlayRead("airPlayView", "0");
+
+            if (air.on === true) {
+                airPlayTold({ on: true, name: air.name });
+            }
         }
 
         // The position moves on its own, once a second is plenty
@@ -54852,9 +55622,29 @@
         });
         onLongPress(syncHeadBtn, openSyncLongMenu);
 
+        // The AirPlay speakers, in the app
+        airPlayBtn = document.createElement("span");
+        airPlayBtn.className = "mureka-press-icon";
+        airPlayBtn.setAttribute("role", "button");
+        airPlayBtn.setAttribute("aria-label", "AirPlay speakers");
+        airPlayBtn.style.cssText = "display:none;flex:0 0 auto;align-items:center;color:#aaa;cursor:pointer;line-height:0;padding:2px";
+        airPlayBtn.appendChild(iconAirPlay());
+
+        airPlayBtn.addEventListener("mousedown", function (ev) {
+            ev.stopPropagation();
+        });
+
+        airPlayBtn.addEventListener("click", function (ev) {
+
+            ev.stopPropagation();
+            openAirPlay();
+        });
+        paintAirPlayBtn();
+
         // Right side of the header holds the action toggle, gear and minimize
         const headerRight = document.createElement("div");
         headerRight.style.cssText = "display:flex;align-items:center;gap:10px;flex:0 0 auto";
+        headerRight.appendChild(airPlayBtn);
         headerRight.appendChild(syncHeadBtn);
         headerRight.appendChild(webViewHeadBtn);
         headerRight.appendChild(actionsToggleBtn);
@@ -58832,6 +59622,14 @@
             ["path", { d: "M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6" }],
             ["circle", { cx: "17", cy: "9", r: "2.5" }],
             ["path", { d: "M16.5 14.2c2.8.2 5 2.2 5 5.3" }]
+        ]);
+    }
+
+    function iconAirPlay() {
+
+        return makeSvgIcon([
+            ["path", { d: "M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1" }],
+            ["polygon", { points: "12 15 17 21 7 21 12 15" }]
         ]);
     }
 
@@ -65360,6 +66158,23 @@
                     paintCoverStatus();
                 }
             }, 1000);
+
+            if (airPlayOffered()) {
+
+                const airRow = document.createElement("div");
+
+                airRow.classList.add("mp-row6");
+                airRow.appendChild(makeButton("AirPlay speakers", "#333", "#fff", openAirPlay));
+                connPage.appendChild(makeSubLabel("AirPlay"));
+                connPage.appendChild(airRow);
+                connPage.appendChild(withHint(makeBoolRow("AirPlay button at the top", function () {
+                    return settings.airPlayButton !== false;
+                }, function (v) {
+
+                    settings.airPlayButton = v;
+                    paintAirPlayBtn();
+                }), "The music sent to one AirPlay speaker, Snapcast or shairport-sync for one, without sharing the screen. Sound profiles and fades are not heard there."));
+            }
 
             connPage.appendChild(netHint);
             connPage.appendChild(hotspotRow);
@@ -90991,6 +91806,23 @@
         font-size: 1.15em;
     }
 
+    #btLists {
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    #btLists > * {
+        flex: 0 0 auto;
+    }
+
+    .btPart {
+        font-weight: 600;
+        color: var(--muted);
+        margin-top: 4px;
+    }
+
     #plRows,
     #btRows,
     #crPickRows {
@@ -96438,7 +97270,7 @@
         </div>
         <button class="soundIco" id="volBtn" type="button" data-icon="speaker" aria-label="Volume" title="Volume"></button>
         <div id="sound">
-            <button id="soundPhone" type="button" class="on" data-icon="bluetooth" data-name="Android device / Bluetooth" aria-label="Music on the Android device or Bluetooth, tap again, hold or right click for its Bluetooth devices" title="Music on the Android device or Bluetooth, tap again, hold or right click for its Bluetooth devices"></button>
+            <button id="soundPhone" type="button" class="on" data-icon="bluetooth" data-name="Android device / Bluetooth" aria-label="Music on the Android device or Bluetooth, tap again, hold or right click for its speakers" title="Music on the Android device or Bluetooth, tap again, hold or right click for its speakers"></button>
             <button id="soundCar" type="button" data-icon="browser" data-name="This browser" aria-label="Music in this browser" title="Music in this browser"></button>
             <button id="soundNone" type="button" data-icon="speakerOff" data-name="No music in this browser" aria-label="No music in this browser" title="No music in this browser, the Android device and other browsers are left alone"></button>
         </div>
@@ -96554,11 +97386,16 @@
 <div id="btPop">
     <div id="btBox">
         <div id="btTop">
-            <span id="btTitle">Bluetooth on the phone</span>
+            <span id="btTitle">Speakers</span>
             <button class="chip iconOnly" id="btClose" type="button" data-icon="close" aria-label="Close" title="Close"></button>
         </div>
-        <div id="btNote"><span id="btNoteText"></span><button class="chip ring" id="btOn" type="button">Switch on</button><button class="chip" id="btHelper" type="button">Start the helper</button></div>
-        <div id="btRows"></div>
+        <div id="btLists">
+            <div class="btPart">Bluetooth</div>
+            <div id="btNote"><span id="btNoteText"></span><button class="chip ring" id="btOn" type="button">Switch on</button><button class="chip" id="btHelper" type="button">Start the helper</button></div>
+            <div id="btRows"></div>
+            <div class="btPart">AirPlay</div>
+            <div id="apRows"></div>
+        </div>
         <label id="btKeys"><input type="checkbox" id="btKeysBox"><span>Media keys on this computer<small>While this page is open, the computer's play, pause, skip and seek keys work the music on the phone, and the computer shows the playing song</small></span></label>
     </div>
 </div>
@@ -97280,6 +98117,10 @@
         speakerMid: [
             ["polygon", { points: "11 5 6 9 2 9 2 15 6 15 11 19 11 5" }],
             ["path", { d: "M15.54 8.46a5 5 0 0 1 0 7.07" }]
+        ],
+        airplay: [
+            ["path", { d: "M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1" }],
+            ["polygon", { points: "12 15 17 21 7 21 12 15" }]
         ],
         bluetooth: [
             ["polyline", { points: "6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5" }]
@@ -100709,6 +101550,12 @@
             p += Math.max(0, since) / 1000;
         }
 
+        // At an AirPlay speaker the start is on its way for a while, and
+        // until it is heard the place stands where the song begins
+        if (state.airPlay) {
+            p = Math.max(Number(state.heardFrom) || 0, p, 0);
+        }
+
         return state.duration ? Math.min(p, state.duration) : p;
     }
 
@@ -103512,6 +104359,334 @@
         };
     }
     // END SHARED stats
+
+    // BEGIN SHARED airplay
+    // Written by embed-webview.sh from src/shared/airplay.js. Change that
+    // file and run make embed, never the lines up to END SHARED airplay
+    // The AirPlay speakers as the player and the web view both show them:
+    // each with its place on the network and what it is doing, a button to
+    // play there or stop, and under Set up its delays. Below, a speaker
+    // added by its address. Shared by the player and the web view's page,
+    // src/shared/airplay.js, inlined into both by embed-webview.sh
+    //
+    // box: the element to fill. host: { view(), the speakers read as a
+    // promise, act(o), something done with one, answering the same }.
+    // Answers { start(), stop() }, read again while started
+    const AP_READ_MS = 1500;
+    const AP_DELAYS = [500, 1000, 1500, 2000, 2500];
+    const AP_LATE_STEP = 50;
+    const AP_LATE_MOST = 5000;
+    const AP_CSS = ""
+        + ".mp-ap{display:flex;flex-direction:column;gap:6px;text-align:left}"
+        + ".mp-ap-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;"
+        + "background:rgba(255,255,255,0.05)}"
+        + ".mp-ap-row.on{box-shadow:inset 0 0 0 2px " + ACCENT + "}"
+        + ".mp-ap-text{flex:1 1 9em;min-width:0}"
+        + ".mp-ap-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
+        + ".mp-ap-sub{font-size:12px;color:#999;overflow-wrap:anywhere}"
+        + ".mp-ap-acts{display:flex;gap:6px;flex:0 0 auto}"
+        + ".mp-ap-more{flex:1 1 100%;display:flex;flex-direction:column;gap:8px;padding-top:4px}"
+        + ".mp-ap-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px}"
+        + ".mp-ap-line span{flex:1 1 8em}"
+        + ".mp-ap-line b{min-width:64px;text-align:center;font-weight:600}"
+        + ".mp-ap-line select{background:#26262c;color:#fff;border:1px solid #3a3a42;border-radius:6px;padding:7px 8px;font-size:16px}"
+        + ".mp-ap-add{display:flex;gap:6px}"
+        + ".mp-ap-add input{flex:1 1 auto;min-width:0;background:#26262c;color:#fff;border:1px solid #3a3a42;border-radius:6px;"
+        + "padding:7px 8px;font-size:16px}"
+        + ".mp-ap-note{font-size:12px;color:#999;line-height:1.45}"
+        + ".mp-ap-note.bad{color:" + DANGER + "}";
+
+    function apView(box, host) {
+
+        if (!document.getElementById("mp-ap-style")) {
+
+            const style = document.createElement("style");
+
+            style.id = "mp-ap-style";
+            style.textContent = AP_CSS;
+            (document.head || document.documentElement).appendChild(style);
+        }
+
+        const note = document.createElement("div");
+        const rows = document.createElement("div");
+        const add = document.createElement("div");
+        const field = document.createElement("input");
+        let timer = 0;
+        let going = false;
+        let shown = "";
+        let opened = "";
+        let round = 0;
+
+        rows.className = "mp-ap";
+        box.classList.add("mp-ap");
+        note.className = "mp-ap-note";
+        add.className = "mp-ap-add";
+        field.type = "text";
+        field.placeholder = "Address, such as 10.0.0.1";
+        field.setAttribute("aria-label", "A speaker's address");
+        field.autocapitalize = "off";
+        field.autocomplete = "off";
+        field.spellcheck = false;
+        add.appendChild(field);
+        add.appendChild(uiBtn("Add", function () {
+
+            const host_ = field.value.trim();
+
+            if (host_) {
+
+                act({ what: "add", host: host_ });
+                field.value = "";
+            }
+        }, true));
+        field.addEventListener("keydown", function (ev) {
+
+            ev.stopPropagation();
+
+            if (ev.key === "Enter") {
+                add.lastChild.click();
+            }
+        });
+        box.textContent = "";
+        box.appendChild(rows);
+        box.appendChild(note);
+        box.appendChild(add);
+
+        // What was asked for, shown at once. An answer to an earlier read
+        // still on its way is passed over
+        function act(o) {
+
+            const mine = ++round;
+
+            Promise.resolve(host.act(o)).then(function (data) {
+
+                if (mine === round && data) {
+                    paint(data);
+                }
+
+                later(300);
+            }, function () {
+                later(300);
+            });
+        }
+
+        function read() {
+
+            const mine = ++round;
+
+            Promise.resolve(host.view()).then(function (data) {
+
+                if (going && mine === round) {
+                    paint(data || {});
+                }
+            }, function () {
+
+                if (going && mine === round && !shown) {
+                    say("The Android device did not answer", true);
+                }
+            }).then(function () {
+
+                if (mine === round) {
+                    later(AP_READ_MS);
+                }
+            });
+        }
+
+        function later(ms) {
+
+            clearTimeout(timer);
+
+            if (going) {
+                timer = setTimeout(read, ms);
+            }
+        }
+
+        function say(text, bad) {
+
+            note.textContent = text;
+            note.style.display = text ? "" : "none";
+            note.classList.toggle("bad", !!bad);
+        }
+
+        function paint(data) {
+
+            const key = JSON.stringify(data) + "|" + opened;
+
+            // Left alone with a list open under the finger
+            if (key === shown || rows.contains(document.activeElement) && document.activeElement.tagName === "SELECT") {
+                return;
+            }
+
+            shown = key;
+
+            const list = Array.isArray(data.speakers) ? data.speakers : [];
+
+            rows.textContent = "";
+
+            for (const s of list) {
+                rows.appendChild(row(s, data));
+            }
+
+            if (data.trouble) {
+                say(data.trouble, true);
+            } else if (data.finding && list.length === 0) {
+                say("Looking for speakers...");
+            } else if (list.length === 0) {
+                say("No AirPlay speakers were found on the network. One reached another way, over a VPN say, is added by its address.");
+            } else {
+                say("");
+            }
+        }
+
+        function row(s, data) {
+
+            const el = document.createElement("div");
+            const text = document.createElement("div");
+            const name = document.createElement("div");
+            const sub = document.createElement("div");
+            const acts = document.createElement("div");
+            const coming = data.connecting && s.key === data.key;
+            let how = s.found ? "On the network" : (s.typed ? "Added by its address" : "Not seen now");
+
+            if (s.on) {
+                how = "The music plays here";
+            } else if (coming) {
+                how = "Connecting...";
+            } else if (s.password) {
+                how = "Wants a password, which is not supported";
+            } else if (!s.fits) {
+                how = "Wants the sound encrypted, which is not supported";
+            }
+
+            el.className = "mp-ap-row" + (s.on ? " on" : "");
+            text.className = "mp-ap-text";
+            name.className = "mp-ap-name";
+            sub.className = "mp-ap-sub";
+            acts.className = "mp-ap-acts";
+            name.textContent = s.name;
+            sub.textContent = how + " \u00b7 " + s.host;
+            text.appendChild(name);
+            text.appendChild(sub);
+            el.appendChild(text);
+            el.appendChild(acts);
+
+            const main = uiBtn(s.on ? "Stop" : (coming ? "Cancel" : "Play here"), function () {
+                act(s.on || coming ? { what: "off" } : { what: "use", key: s.key });
+            }, s.on);
+
+            main.disabled = !s.on && !coming && !s.fits;
+
+            if (!s.on && !coming) {
+                main.classList.add("ring");
+            }
+
+            acts.appendChild(uiBtn(opened === s.key ? "Done" : "Set up", function () {
+
+                opened = opened === s.key ? "" : s.key;
+                paint(data);
+            }, true));
+            acts.appendChild(main);
+
+            if (opened === s.key) {
+                el.appendChild(more(s));
+            }
+
+            return el;
+        }
+
+        // A speaker's delays, and forgetting it
+        function more(s) {
+
+            const el = document.createElement("div");
+            const late = document.createElement("div");
+            const lateName = document.createElement("span");
+            const lateNow = document.createElement("b");
+            const delay = document.createElement("div");
+            const delayName = document.createElement("span");
+            const pick = document.createElement("select");
+            const why = document.createElement("div");
+            const move = function (by) {
+
+                const to = Math.max(0, Math.min(AP_LATE_MOST, (Number(s.late) || 0) + by));
+
+                s.late = to;
+                lateNow.textContent = to + " ms";
+                act({ what: "set", key: s.key, late: to });
+            };
+
+            el.className = "mp-ap-more";
+            late.className = "mp-ap-line";
+            delay.className = "mp-ap-line";
+            why.className = "mp-ap-note";
+            lateName.textContent = "Extra delay";
+            lateNow.textContent = (Number(s.late) || 0) + " ms";
+            late.appendChild(lateName);
+            late.appendChild(uiBtn("-", function () {
+                move(-AP_LATE_STEP);
+            }, true));
+            late.appendChild(lateNow);
+            late.appendChild(uiBtn("+", function () {
+                move(AP_LATE_STEP);
+            }, true));
+            delayName.textContent = "Sent ahead";
+            pick.setAttribute("aria-label", "Sent ahead");
+
+            for (const ms of AP_DELAYS) {
+
+                const o = document.createElement("option");
+
+                o.value = String(ms);
+                o.textContent = ms / 1000 + " s";
+                pick.appendChild(o);
+            }
+
+            pick.value = String(s.delay);
+            pick.addEventListener("change", function () {
+
+                pick.blur();
+                act({ what: "set", key: s.key, delay: Number(pick.value) });
+            });
+            delay.appendChild(delayName);
+            delay.appendChild(pick);
+            why.textContent = "Extra delay moves the waveform and the lyrics later, to where the sound is. Snapcast adds its own buffer, 1000 ms unless changed there. "
+                + "Sent ahead is how long the sound is on its way: longer survives a worse network, shorter answers Play and a skip sooner. "
+                + "Snapcast needs 1.5 s or more to have lost sound sent again.";
+            el.appendChild(late);
+            el.appendChild(delay);
+            el.appendChild(why);
+
+            if (s.kept) {
+
+                const foot = document.createElement("div");
+
+                foot.className = "mp-ap-line";
+                foot.appendChild(uiBtn("Forget", function () {
+
+                    opened = "";
+                    act({ what: "forget", key: s.key });
+                }, true));
+                el.appendChild(foot);
+            }
+
+            return el;
+        }
+
+        return {
+            start: function () {
+
+                going = true;
+                shown = "";
+                say("Looking for speakers...");
+                read();
+            },
+            stop: function () {
+
+                going = false;
+                round++;
+                clearTimeout(timer);
+            }
+        };
+    }
+    // END SHARED airplay
 
     // BEGIN SHARED menu
     // Written by embed-webview.sh from src/shared/menu.js. Change that
@@ -122887,9 +124062,10 @@
     // phone otherwise. The app tells, from where Android sends media
     function paintPhoneSound(s) {
 
-        const bt = !!(s && s.btOut);
-        const name = bt && s.btName ? String(s.btName) : "";
-        const key = bt + "|" + name + "|" + (hasSession && keysHere);
+        const air = s && s.airPlay ? String(s.airPlay) : "";
+        const bt = !!(s && s.btOut) && !air;
+        const name = air || (bt && s.btName ? String(s.btName) : "");
+        const key = bt + "|" + air + "|" + name + "|" + (hasSession && keysHere);
         const btn = $("soundPhone");
 
         if (key === phoneSoundKey) {
@@ -122897,10 +124073,11 @@
         }
 
         phoneSoundKey = key;
-        setIcon(btn, bt ? "bluetooth" : "phone");
-        btn.dataset.name = bt ? (name ? "Bluetooth, " + name : "Bluetooth") : "Android device";
-        btn.title = (bt ? "Music on Bluetooth" + (name ? ", " + name : "") : "Music on the Android device")
-            + ", tap again, hold or right click for its Bluetooth devices"
+        setIcon(btn, air ? "airplay" : (bt ? "bluetooth" : "phone"));
+        btn.dataset.name = air ? "AirPlay, " + air : bt ? (name ? "Bluetooth, " + name : "Bluetooth") : "Android device";
+        btn.title = (air ? "Music on the AirPlay speaker " + air
+            : (bt ? "Music on Bluetooth" + (name ? ", " + name : "") : "Music on the Android device"))
+            + ", tap again, hold or right click for its speakers"
             + (hasSession && keysHere ? ". Media keys on this computer are on" : "");
         btn.setAttribute("aria-label", btn.title);
     }
@@ -122946,6 +124123,9 @@
     let btHoldAt = null;
     let btHeld = false;
 
+    // The AirPlay speakers in the same popup, once it was opened
+    let airPlayView = null;
+
     function openBtPop() {
 
         btPopKey = null;
@@ -122953,12 +124133,32 @@
         btNote("Reading the Android device's Bluetooth devices", false, false);
         $("btPop").style.display = "flex";
         readBt();
+
+        if (!airPlayView) {
+
+            airPlayView = apView($("apRows"), {
+                view: function () {
+                    return fetchJson("/airplay", 8000);
+                },
+                act: function (o) {
+                    return send("airPlay", o).then(function (res) {
+                        return res ? res.json() : null;
+                    });
+                }
+            });
+        }
+
+        airPlayView.start();
     }
 
     function closeBtPop() {
 
         clearTimeout(btReadTimer);
         $("btPop").style.display = "none";
+
+        if (airPlayView) {
+            airPlayView.stop();
+        }
     }
 
     function readBt() {
@@ -123029,7 +124229,8 @@
 
     function paintBtPop(data) {
 
-        const key = JSON.stringify(data);
+        const air = !!(state && state.airPlay);
+        const key = JSON.stringify(data) + "|" + air;
 
         if (key === btPopKey) {
             return;
@@ -123102,7 +124303,7 @@
                 said = "Connecting...";
             } else if (d.state === "disconnecting") {
                 said = "Disconnecting...";
-            } else if (d.active) {
+            } else if (d.active && !air) {
                 said = "Connected, the music goes here";
             } else if (d.connected) {
                 said = d.sound ? "Connected, the music goes elsewhere" : "Connected";
@@ -123114,7 +124315,7 @@
                 said += " · Last: " + d.last;
             }
 
-            row.className = "plRow btRow" + (d.active ? " on" : "") + (d.connected ? " linked" : "");
+            row.className = "plRow btRow" + (d.active && !air ? " on" : "") + (d.connected ? " linked" : "");
             row.appendChild(icon(BT_KIND_ICONS[d.kind] || "bluetooth"));
             text.className = "plRowText";
             name.className = "plRowName";
@@ -123127,8 +124328,8 @@
 
                 const badge = document.createElement("span");
 
-                badge.className = "btBadge" + (d.active ? " on" : "");
-                badge.textContent = d.active ? "Playing" : "Connected";
+                badge.className = "btBadge" + (d.active && !air ? " on" : "");
+                badge.textContent = d.active && !air ? "Playing" : "Connected";
                 name.appendChild(badge);
             }
             how.textContent = said;
@@ -123139,10 +124340,17 @@
             acts.className = "btActs";
             row.appendChild(acts);
 
-            if (d.connected && d.sound && !d.active) {
+            if (d.connected && d.sound && (!d.active || air)) {
 
                 acts.appendChild(btButton("Play here", function () {
-                    btCommand("active", d.address);
+
+                    if (air) {
+                        send("airPlay", { what: "off" });
+                    }
+
+                    if (!d.active) {
+                        btCommand("active", d.address);
+                    }
                 }, doing));
             }
 

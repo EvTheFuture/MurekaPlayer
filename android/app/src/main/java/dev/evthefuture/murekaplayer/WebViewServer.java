@@ -118,7 +118,7 @@ final class WebViewServer {
     // off a list. make check fails when the page sends one not listed here
     // BEGIN WEB_COMMANDS
     private static final Set<String> WEB_COMMANDS = new HashSet<>(java.util.Arrays.asList(
-        "addChoice", "browserVol", "bt", "cacheAll", "cameBack", "carAudio", "clearCache", "clearQueue",
+        "addChoice", "airPlay", "browserVol", "bt", "cacheAll", "cameBack", "carAudio", "clearCache", "clearQueue",
         "closeInfo", "coverStep", "createWatch", "feed", "followAnswer", "forceAnswer", "goneAnswer",
         "hclick", "hcolor", "hotspotSwitch", "hset", "leaveThen", "like", "likeId", "lyricSeek",
         "newAnswer", "next", "night", "pause", "play", "playId", "playLast", "playNext", "playNextRun",
@@ -1193,6 +1193,10 @@ final class WebViewServer {
                 // The phone's paired Bluetooth devices, read by the app
                 // itself, not the player
                 send(out, 200, "application/json", bytes(BtAudio.devices(context)));
+            } else if ("GET".equals(method) && "/airplay".equals(path)) {
+
+                // The AirPlay speakers, found and kept by the app itself
+                send(out, 200, "application/json", bytes(AirPlay.view(context, true)));
             } else if ("GET".equals(method) && "/export".equals(path)) {
 
                 // The data behind an export, so the browser showing the web
@@ -2267,6 +2271,15 @@ final class WebViewServer {
                 boolean taken = BtAudio.act(context, a.optString("what", ""), a.optString("address", ""));
 
                 send(out, taken ? 200 : 400, "application/json", bytes(taken ? "{\"ok\":true}" : "{\"ok\":false}"));
+                return;
+            }
+
+            // An AirPlay speaker chosen, let go or set, by the app too
+            if ("airPlay".equals(cmd)) {
+
+                String seen = AirPlay.act(context, arg instanceof JSONObject ? (JSONObject) arg : new JSONObject());
+
+                send(out, 200, "application/json", bytes(seen));
                 return;
             }
 

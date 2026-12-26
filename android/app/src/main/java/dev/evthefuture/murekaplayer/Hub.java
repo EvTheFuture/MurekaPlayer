@@ -70,6 +70,10 @@ final class Hub {
     private static float volStepDb = Float.NaN;
     private static float volGainDb = 0;
     private static int volKeys = 0;
+
+    // The volume of an AirPlay speaker in percent while the music is on
+    // one, shown in place of this device's own. -1 without
+    private static float volAirPlay = -1;
     private static int clients = 0;
 
     // Whether the music goes out over Bluetooth, and the device's name, so
@@ -241,6 +245,22 @@ final class Hub {
         }
     }
 
+    // The volume of the AirPlay speaker the music is on, -1 for none
+    static void setAirPlay(float pct) {
+
+        synchronized (LOCK) {
+
+            if (pct == volAirPlay) {
+                return;
+            }
+
+            volAirPlay = pct;
+            rebuild();
+            seq += 1;
+            LOCK.notifyAll();
+        }
+    }
+
     static void setVolButtons(boolean on) {
 
         synchronized (LOCK) {
@@ -383,7 +403,16 @@ final class Hub {
             o.put("volButtons", volButtons);
             o.put("volKey", volKeys);
 
-            if (volFine >= 0) {
+            // On an AirPlay speaker the volume is its own, in whole percents
+            if (volAirPlay >= 0) {
+
+                o.put("vol", Math.round(volAirPlay));
+                o.put("volMax", 100);
+                o.put("volFine", Math.round(volAirPlay));
+                o.put("volButtons", true);
+                o.put("volUp", Math.min(100, Math.round(volAirPlay) + AirPlay.VOLUME_STEP));
+                o.put("volDown", Math.max(0, Math.round(volAirPlay) - AirPlay.VOLUME_STEP));
+            } else if (volFine >= 0) {
 
                 if (!Float.isNaN(volStepDb) && !Float.isInfinite(volStepDb)) {
                     o.put("volStepDb", Math.round(volStepDb * 10) / 10.0);

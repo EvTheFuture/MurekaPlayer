@@ -51,6 +51,10 @@ Mureka.
   in Android's settings, open Android Auto, tap the version at the bottom ten
   times, then the menu at the top, Developer settings, Unknown sources. Then
   force stop Android Auto once, or it goes on without the player.
+- **AirPlay** sends the music to a speaker such as Snapcast's AirPlay source
+  or shairport-sync, without sharing the screen. Speakers that want a
+  password or encrypted sound, HomePod and Apple TV among them, are not
+  supported.
 - Starts by itself when the device starts and after an update.
 - Tells of new versions: the settings' gear turns cyan, and About Mureka
   Player opens the download. Off by default when installed from F-Droid.

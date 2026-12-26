@@ -342,7 +342,7 @@ final class MdnsResponder {
         return true;
     }
 
-    private static List<NetworkInterface> usableInterfaces() {
+    static List<NetworkInterface> usableInterfaces() {
 
         List<NetworkInterface> out = new ArrayList<>();
 

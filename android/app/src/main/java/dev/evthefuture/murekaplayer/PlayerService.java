@@ -1075,6 +1075,7 @@ public class PlayerService extends Service implements Hub.Listener {
         Hub.removeListener(this);
         loud.shutdownNow();
         ChargeWatch.stop();
+        AirPlay.off("");
         SysVolume.stop();
 
         if (deviceWatcher != null) {
@@ -1427,7 +1428,7 @@ public class PlayerService extends Service implements Hub.Listener {
 
     // Where the song is by now, moved on from the last word of it
     private long positionNow() {
-        return lastPositionMs + (playing ? SystemClock.elapsedRealtime() - lastPositionAt : 0);
+        return Math.max(0, lastPositionMs + (playing ? SystemClock.elapsedRealtime() - lastPositionAt : 0));
     }
 
     // The player there and the service in front, so the music may play with
@@ -2378,7 +2379,7 @@ public class PlayerService extends Service implements Hub.Listener {
                 // for If it was playing on the next connection
                 rememberPlaying(playing && !soundInBrowser);
 
-                if (!pauseOnDisconnect || !playing || soundInBrowser) {
+                if (!pauseOnDisconnect || !playing || soundInBrowser || AirPlay.on()) {
                     return;
                 }
 

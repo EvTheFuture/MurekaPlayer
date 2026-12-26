@@ -4,6 +4,19 @@
 
 In development.
 
+- **AirPlay from the Android app.** The music sent to an AirPlay speaker,
+  Snapcast's AirPlay source or shairport-sync for one, without sharing the
+  screen. The new button at the top lists the speakers on the network, and
+  one reached another way is added by its address. In the web view they are
+  in the same list as the Bluetooth devices. The app reads and decodes the
+  songs itself and sends them as they are, a song that follows another joined
+  to it without a gap, while the player goes on silently. The volume buttons
+  set the speaker's volume, the waveform, the time and the lyrics follow the
+  sound at the speaker, and each speaker has an extra delay for what comes
+  after it, as Snapcast's buffer does. One speaker at a time. Speakers that
+  want a password or encrypted sound, HomePod and Apple TV among them, are
+  not supported yet, and sound profiles and fades are not heard at the
+  speaker. (2.1.0.18)
 - **The total delay to the speaker in Stats for nerds.** What the browser
   tells of the whole way from the sound engine to the speaker, and on an
   iPhone or iPad how far the song's own clock was measured behind the
