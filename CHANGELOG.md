@@ -4,6 +4,14 @@
 
 In development.
 
+- **AirPlay plays the songs that stayed silent.** Some songs, newer ones
+  above all, were sent as silence. Bytes in a file that is not a plain MP3
+  were taken for MP3 frames and given to the decoder, which gave no sound.
+  Four more frames have to follow the first one now, and any file without
+  them, or that gives no sound as MP3, is read by Android's own reader,
+  which knows M4A, FLAC, WAV and others. A song that still gives no sound is
+  read once more, then said on the screen, and the debug log says what the
+  file is and where it stopped. (2.1.0.21)
 - **AirPlay among the web view's choices of where the music plays.** It was
   found only behind a second tap on the Bluetooth choice. Now it is a choice
   of its own, with the speaker's name while the music is there, and opens

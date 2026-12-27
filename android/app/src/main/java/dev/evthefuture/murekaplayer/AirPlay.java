@@ -26,6 +26,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.media.AudioFormat;
 import android.media.MediaCodec;
+import android.media.MediaDataSource;
+import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.os.Handler;
 import android.os.Looper;
@@ -783,7 +785,13 @@ final class AirPlay {
         long[] c = o.counts();
 
         if (c[1] > lastCounts[1] || c[2] > lastCounts[2]) {
+
             Hub.note("AirPlay", "of " + c[0] + " packets " + c[1] + " were sent again and " + c[2] + " were silent");
+
+            // Nothing but silence since the last look
+            if (c[2] - lastCounts[2] >= c[0] - lastCounts[0]) {
+                Hub.note("AirPlay", "nothing is heard: " + o.state());
+            }
         }
 
         lastCounts = c;
@@ -820,6 +828,16 @@ final class AirPlay {
             }
 
             @Override
+            public AirPlayOut.Whole whole(byte[] data, int size, long fromUs) throws IOException {
+                return new AnyKind(data, size, fromUs);
+            }
+
+            @Override
+            public void mute(String title, String why) {
+                quietSong(title, why);
+            }
+
+            @Override
             public void lost(String why) {
 
                 synchronized (LOCK) {
@@ -834,6 +852,22 @@ final class AirPlay {
         };
     }
 
+    // Said on the screen, a silent speaker tells nothing by itself
+    private static void quietSong(String title, String why) {
+
+        JSONObject o = new JSONObject();
+
+        try {
+
+            o.put("text", "AirPlay could not play " + (title.isEmpty() ? "the song" : title) + ", " + why);
+            o.put("ok", false);
+        } catch (JSONException e) {
+            return;
+        }
+
+        Hub.command("appToast", o);
+    }
+
     // A song's file, the stored copy first, so it plays without internet
     private static InputStream file(String url) throws IOException {
 
@@ -844,6 +878,8 @@ final class AirPlay {
             long size = info.isEmpty() ? 0 : (long) new JSONObject(info).optDouble("size", 0);
 
             if (size > 0) {
+
+                Hub.note("AirPlay", "the song is read from the stored copy, " + size + " bytes");
                 return new Stored(url, size);
             }
         } catch (JSONException e) {
@@ -859,6 +895,9 @@ final class AirPlay {
             c.disconnect();
             throw new IOException("Mureka answered " + code);
         }
+
+        Hub.note("AirPlay", "the song is read from Mureka, " + c.getContentType() + ", " + c.getContentLengthLong()
+            + " bytes");
 
         return new FilterInputStream(c.getInputStream()) {
 
@@ -892,6 +931,12 @@ final class AirPlay {
             byte[] one = new byte[1];
 
             return read(one, 0, 1) < 0 ? -1 : one[0] & 0xff;
+        }
+
+        // What is left of the song
+        @Override
+        public int available() {
+            return (int) Math.min(Integer.MAX_VALUE, size - at + piece.length - used);
         }
 
         @Override
@@ -938,6 +983,241 @@ final class AirPlay {
         }
     }
 
+    // What a decoder gives, gathered as 16 bits in stereo whatever it was
+    private static final class Pcm {
+
+        private int channels = 2;
+        private boolean floats;
+        private short[] got = new short[8192];
+        private int count;
+
+        void format(MediaFormat f) {
+
+            channels = f.containsKey(MediaFormat.KEY_CHANNEL_COUNT) ? f.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : channels;
+            floats = f.containsKey(MediaFormat.KEY_PCM_ENCODING)
+                && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT;
+        }
+
+        void take(ByteBuffer b, MediaCodec.BufferInfo info) {
+
+            b.position(info.offset);
+            b.limit(info.offset + info.size);
+            b = b.slice().order(ByteOrder.nativeOrder());
+
+            int samples = b.remaining() / (floats ? 4 : 2);
+            int frames = samples / Math.max(1, channels);
+
+            if (count + frames * 2 > got.length) {
+                got = Arrays.copyOf(got, Math.max(got.length * 2, count + frames * 2));
+            }
+
+            ShortBuffer s = floats ? null : b.asShortBuffer();
+
+            for (int i = 0; i < frames; i++) {
+
+                for (int c = 0; c < 2; c++) {
+
+                    int at = i * channels + Math.min(c, channels - 1);
+
+                    got[count++] = s != null ? s.get(at)
+                        : (short) Math.max(-32768, Math.min(32767, Math.round(b.getFloat(at * 4) * 32767)));
+                }
+            }
+        }
+
+        short[] out() {
+
+            short[] all = Arrays.copyOf(got, count);
+
+            count = 0;
+            return all;
+        }
+    }
+
+    // A file of any kind Android can read, whole in memory, through its own
+    // reader and decoder
+    private static final class AnyKind implements AirPlayOut.Whole {
+
+        private static final int WAIT_US = 10000;
+        private static final int NOTHING_MOST = 500;
+
+        private final MediaExtractor reader = new MediaExtractor();
+        private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+        private final Pcm pcm = new Pcm();
+        private MediaCodec codec;
+        private int hz;
+        private long firstUs = -1;
+        private boolean fedAll;
+        private boolean ended;
+        private int nothing;
+
+        AnyKind(byte[] data, int size, long fromUs) throws IOException {
+
+            boolean ok = false;
+
+            try {
+
+                reader.setDataSource(new MediaDataSource() {
+
+                    @Override
+                    public int readAt(long position, byte[] buffer, int offset, int count) {
+
+                        if (position >= size) {
+                            return -1;
+                        }
+
+                        int n = (int) Math.min(count, size - position);
+
+                        System.arraycopy(data, (int) position, buffer, offset, n);
+                        return n;
+                    }
+
+                    @Override
+                    public long getSize() {
+                        return size;
+                    }
+
+                    @Override
+                    public void close() {
+                    }
+                });
+
+                MediaFormat format = null;
+                String type = "";
+
+                for (int i = 0; format == null && i < reader.getTrackCount(); i++) {
+
+                    MediaFormat f = reader.getTrackFormat(i);
+                    String t = f.getString(MediaFormat.KEY_MIME);
+
+                    if (t != null && t.startsWith("audio/")) {
+
+                        reader.selectTrack(i);
+                        format = f;
+                        type = t;
+                    }
+                }
+
+                if (format == null) {
+                    throw new IOException("Android knows no sound in the file");
+                }
+
+                Hub.note("AirPlay", "Android reads the file as " + format);
+                hz = format.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                pcm.format(format);
+                reader.seekTo(fromUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                codec = MediaCodec.createDecoderByType(type);
+                codec.configure(format, null, null, 0);
+                codec.start();
+                ok = true;
+            } catch (IllegalArgumentException | IllegalStateException e) {
+                throw new IOException("Android could not read the file, " + e.getMessage());
+            } finally {
+
+                if (!ok) {
+                    close();
+                }
+            }
+        }
+
+        @Override
+        public int hz() {
+            return hz;
+        }
+
+        @Override
+        public long firstUs() {
+            return Math.max(0, firstUs);
+        }
+
+        @Override
+        public short[] next() throws IOException {
+
+            if (ended) {
+                return null;
+            }
+
+            try {
+
+                int in = fedAll ? -1 : codec.dequeueInputBuffer(0);
+
+                if (in >= 0) {
+
+                    ByteBuffer b = codec.getInputBuffer(in);
+                    int n = b == null ? -1 : reader.readSampleData(b, 0);
+
+                    if (n < 0) {
+
+                        fedAll = true;
+                        codec.queueInputBuffer(in, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                    } else {
+
+                        codec.queueInputBuffer(in, 0, n, Math.max(0, reader.getSampleTime()), 0);
+                        reader.advance();
+                    }
+                }
+
+                int at = codec.dequeueOutputBuffer(info, WAIT_US);
+
+                if (at == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+
+                    MediaFormat f = codec.getOutputFormat();
+
+                    hz = f.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+                    pcm.format(f);
+                    return new short[0];
+                }
+
+                if (at < 0) {
+
+                    nothing += in >= 0 ? 0 : 1;
+
+                    if (nothing > NOTHING_MOST) {
+                        throw new IOException("the decoder gives nothing");
+                    }
+
+                    return new short[0];
+                }
+
+                nothing = 0;
+
+                ByteBuffer b = codec.getOutputBuffer(at);
+
+                if (b != null && info.size > 0) {
+
+                    if (firstUs < 0) {
+                        firstUs = info.presentationTimeUs;
+                    }
+
+                    pcm.take(b, info);
+                }
+
+                ended = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+                codec.releaseOutputBuffer(at, false);
+                return pcm.out();
+            } catch (IllegalStateException e) {
+                throw new IOException("the decoder gave up, " + e.getMessage());
+            }
+        }
+
+        @Override
+        public void close() {
+
+            if (codec != null) {
+
+                try {
+                    codec.stop();
+                } catch (IllegalStateException e) {
+                    // It had stopped by itself
+                }
+
+                codec.release();
+            }
+
+            reader.release();
+        }
+    }
+
     // Android's own MP3 decoder
     private static final class Mp3 implements AirPlayOut.Decoder {
 
@@ -949,17 +1229,14 @@ final class AirPlay {
         private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
         private final boolean known;
         private final int hz;
-        private int channels;
-        private boolean floats;
+        private final Pcm pcm = new Pcm();
         private long fed;
         private boolean ended;
-        private short[] got = new short[8192];
-        private int count;
 
         Mp3(int hz, int channels) throws IOException {
 
             this.hz = hz;
-            this.channels = channels;
+            pcm.channels = channels;
 
             MediaCodec c;
 
@@ -994,8 +1271,6 @@ final class AirPlay {
 
         @Override
         public short[] feed(byte[] frame) throws IOException {
-
-            count = 0;
 
             try {
 
@@ -1037,7 +1312,7 @@ final class AirPlay {
                 throw new IOException("the decoder gave up, " + e.getMessage());
             }
 
-            return Arrays.copyOf(got, count);
+            return pcm.out();
         }
 
         // Everything that is decoded now
@@ -1049,11 +1324,7 @@ final class AirPlay {
 
                 if (at == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
 
-                    MediaFormat f = codec.getOutputFormat();
-
-                    channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
-                    floats = f.containsKey(MediaFormat.KEY_PCM_ENCODING)
-                        && f.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT;
+                    pcm.format(codec.getOutputFormat());
                     continue;
                 }
 
@@ -1064,37 +1335,11 @@ final class AirPlay {
                 ByteBuffer b = codec.getOutputBuffer(at);
 
                 if (b != null && info.size > 0) {
-
-                    b.position(info.offset);
-                    b.limit(info.offset + info.size);
-                    take(b.slice().order(ByteOrder.nativeOrder()));
+                    pcm.take(b, info);
                 }
 
                 ended = (info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
                 codec.releaseOutputBuffer(at, false);
-            }
-        }
-
-        private void take(ByteBuffer b) {
-
-            int samples = b.remaining() / (floats ? 4 : 2);
-            int frames = samples / Math.max(1, channels);
-
-            if (count + frames * 2 > got.length) {
-                got = Arrays.copyOf(got, Math.max(got.length * 2, count + frames * 2));
-            }
-
-            ShortBuffer s = floats ? null : b.asShortBuffer();
-
-            for (int i = 0; i < frames; i++) {
-
-                for (int c = 0; c < 2; c++) {
-
-                    int at = i * channels + Math.min(c, channels - 1);
-
-                    got[count++] = s != null ? s.get(at)
-                        : (short) Math.max(-32768, Math.min(32767, Math.round(b.getFloat(at * 4) * 32767)));
-                }
             }
         }
 

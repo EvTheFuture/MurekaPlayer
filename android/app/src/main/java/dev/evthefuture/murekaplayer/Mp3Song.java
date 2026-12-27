@@ -34,6 +34,9 @@ final class Mp3Song {
 
     private static final int MAX_BYTES = 80 * 1024 * 1024;
 
+    // Frames that have to follow the first for it to be one
+    private static final int FOLLOWING = 4;
+
     // What a decoder needs to get going adds this much to the start
     static final int DECODER_LEAD = 529;
 
@@ -60,6 +63,8 @@ final class Mp3Song {
     private int perFrame;
     private int skipStart;
     private int skipEnd;
+    private boolean tagged;
+    private long learned = -1;
 
     Mp3Song(String url) {
         this.url = url;
@@ -70,6 +75,16 @@ final class Mp3Song {
 
         byte[] buf = new byte[32768];
         int n;
+
+        // Room for all of it at once where the length is known
+        synchronized (this) {
+
+            int known = in.available();
+
+            if (known > data.length && known <= MAX_BYTES) {
+                data = new byte[known];
+            }
+        }
 
         while ((n = in.read(buf)) != -1) {
 
@@ -98,11 +113,71 @@ final class Mp3Song {
         done = true;
         scan();
 
-        if (frames == 0 && failed.isEmpty()) {
-            failed = "not an MP3 file";
+        // A tag that tells its own size wrong would have all of the file
+        // passed over, so without a frame after it all of it is looked at
+        if (frames == 0 && failed.isEmpty() && tagged) {
+
+            tagged = false;
+            hz = 0;
+            scanAt = 1;
+            scan();
+        }
+
+        if (size == 0 && failed.isEmpty()) {
+            failed = "the file is empty";
         }
 
         notifyAll();
+    }
+
+    // The whole file, once it is all here
+    synchronized byte[] bytes() {
+        return data;
+    }
+
+    synchronized int size() {
+        return size;
+    }
+
+    // How long the song turned out to be, for one that is not MP3
+    synchronized void learned(long samples, int rate) {
+
+        if (frames == 0) {
+
+            learned = samples;
+            hz = rate;
+        }
+    }
+
+    // No good after all, to be read anew the next time
+    synchronized void spoil(String why) {
+
+        failed = why;
+        done = true;
+        notifyAll();
+    }
+
+    // What the file is, for the log
+    synchronized String about() {
+
+        StringBuilder out = new StringBuilder();
+
+        out.append(size).append(" bytes, ");
+
+        if (frames > 0) {
+
+            return out.append("MP3, ").append(frames).append(" frames, ").append(hz).append(" Hz, ")
+                .append(channels == 1 ? "mono" : "stereo").toString();
+        }
+
+        out.append("no MP3 frames, begins with");
+
+        for (int i = 0; i < Math.min(16, size); i++) {
+            out.append(i % 4 == 0 ? " " : "").append(Character.forDigit(data[i] >> 4 & 15, 16))
+                .append(Character.forDigit(data[i] & 15, 16));
+        }
+
+        return out.toString();
     }
 
     synchronized boolean broken() {
@@ -136,7 +211,7 @@ final class Mp3Song {
 
     // Samples of music, or -1 while the file is not all here
     synchronized long samples() {
-        return done && frames > 0 ? Math.max(0, (long) frames * perFrame - skipStart - skipEnd) : -1;
+        return done && frames > 0 ? Math.max(0, (long) frames * perFrame - skipStart - skipEnd) : learned;
     }
 
     // Wait up to this long for frame number n. 1 when it is here, -1 when
@@ -148,6 +223,17 @@ final class Mp3Song {
         }
 
         return n < frames ? 1 : done ? -1 : 0;
+    }
+
+    // Wait up to this long for all of the file. 1 when it is here, 0 when
+    // it is still coming
+    synchronized int waitWhole(long ms) throws InterruptedException {
+
+        if (!done) {
+            wait(ms);
+        }
+
+        return done ? 1 : 0;
     }
 
     // The bytes of one frame, which has to be here
@@ -208,6 +294,8 @@ final class Mp3Song {
 
             // A tag with title and cover may come first
             if (size >= 10 && data[0] == 'I' && data[1] == 'D' && data[2] == '3') {
+
+                tagged = true;
                 scanAt = 10 + ((data[6] & 0x7f) << 21 | (data[7] & 0x7f) << 14 | (data[8] & 0x7f) << 7 | data[9] & 0x7f);
             }
         }
@@ -228,15 +316,26 @@ final class Mp3Song {
                 return;
             }
 
-            // The first one is believed when another follows it
+            // Any bytes can look like a frame. The first one is believed when
+            // others of the same kind follow it
             if (hz == 0) {
 
-                if (scanAt + h[0] + 4 > size) {
+                int next = scanAt + h[0];
+                boolean real = true;
 
-                    if (!done) {
+                for (int i = 0; real && i < FOLLOWING && (next + 4 <= size || !done); i++) {
+
+                    if (next + 4 > size) {
                         return;
                     }
-                } else if (header(scanAt + h[0]) == null) {
+
+                    int[] n = header(next);
+
+                    real = n != null && n[1] == h[1] && n[3] == h[3];
+                    next += n != null ? n[0] : 0;
+                }
+
+                if (!real) {
 
                     scanAt++;
                     continue;

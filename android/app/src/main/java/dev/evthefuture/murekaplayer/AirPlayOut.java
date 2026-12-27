@@ -45,8 +45,15 @@ final class AirPlayOut {
 
         Decoder decoder(int hz, int channels) throws IOException;
 
+        // A whole file of a kind other than MP3, from this many
+        // microseconds in
+        Whole whole(byte[] data, int size, long fromUs) throws IOException;
+
         // First on the threads the sound depends on
         void soundThread();
+
+        // A song that gives no sound, and why
+        void mute(String title, String why);
 
         void note(String text);
 
@@ -62,6 +69,21 @@ final class AirPlayOut {
 
         // One frame in, or null for no more. What came out, perhaps nothing
         short[] feed(byte[] frame) throws IOException;
+
+        void close();
+    }
+
+    // A whole file decoded, 16 bits in stereo
+    interface Whole {
+
+        // What comes next, perhaps nothing yet, or null at the end
+        short[] next() throws IOException;
+
+        // Of what came last
+        int hz();
+
+        // Where the first sound that came is in the song, in microseconds
+        long firstUs();
 
         void close();
     }
@@ -98,16 +120,22 @@ final class AirPlayOut {
     private static final long DRAIN_NS = 400000000L;
 
     private static final int KEEP_SONGS = 3;
+    private static final long KEEP_BYTES = 48L * 1024 * 1024;
     private static final long IDLE_MS = 60000;
     private static final int TRIES = 3;
 
+    // One song on its way
     private static final class Item {
 
-        final Mp3Song song;
+        volatile Mp3Song song;
         final long from;
         final String title;
         final String artist;
         boolean decoded;
+
+        // Frames of it decoded, and whether it was read a second time
+        volatile long given;
+        boolean again;
 
         Item(Mp3Song song, long from, String title, String artist) {
 
@@ -269,8 +297,18 @@ final class AirPlayOut {
             s = new Mp3Song(url);
             songs.put(url, s);
 
-            while (songs.size() > KEEP_SONGS) {
-                songs.remove(songs.keySet().iterator().next());
+            // The latest ones, and fewer when they are large
+            long room = KEEP_BYTES;
+
+            for (Mp3Song one : songs.values()) {
+                room -= one.size();
+            }
+
+            while (songs.size() > KEEP_SONGS || songs.size() > 1 && room < 0) {
+
+                Mp3Song oldest = songs.remove(songs.keySet().iterator().next());
+
+                room += oldest.size();
             }
         }
 
@@ -281,7 +319,7 @@ final class AirPlayOut {
 
             try (InputStream in = owner.open(url)) {
                 mine.load(in);
-            } catch (IOException | RuntimeException e) {
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
                 why = String.valueOf(e.getMessage());
             }
 
@@ -803,6 +841,32 @@ final class AirPlayOut {
         }
     }
 
+    // All that decides whether a sound goes out, for the log when none does
+    String state() {
+
+        RaopSession s = session;
+
+        synchronized (lock) {
+
+            Item item = wanted;
+            StringBuilder out = new StringBuilder();
+
+            out.append(playing ? "playing" : "paused").append(begun ? ", begun" : ", not begun")
+                .append(s == null ? ", no session" : s.running() ? ", stream runs" : ", stream stands")
+                .append(", ").append(ringIn - ringOut).append(" frames ready, ").append(items.size()).append(" songs");
+
+            if (item != null) {
+
+                out.append(", this one ").append(items.contains(item) ? "" : "not ").append("in line, ")
+                    .append(item.decoded ? "done" : "being decoded").append(", ").append(item.given)
+                    .append(" frames given, ").append(item.song.about())
+                    .append(item.song.broken() ? ", " + item.song.why() : item.song.complete() ? ", whole" : ", still coming");
+            }
+
+            return out.toString();
+        }
+    }
+
     // Seconds decoded and not sent yet
     double ahead() {
 
@@ -855,7 +919,22 @@ final class AirPlayOut {
             } catch (InterruptedException e) {
                 return;
             } catch (IOException | RuntimeException e) {
-                owner.note("the song could not be decoded, " + e.getMessage());
+
+                owner.note("the song could not be decoded, " + e.getMessage() + ", " + item.song.about());
+
+                // Read anew once, from the start of it all, before the
+                // song is given up
+                item.song.spoil(String.valueOf(e.getMessage()));
+
+                if (item.given == 0 && !item.again) {
+
+                    item.again = true;
+                    item.song = song(item.song.url);
+                    owner.note("the song is read once more");
+                    continue;
+                }
+
+                owner.mute(item.title, String.valueOf(e.getMessage()));
             }
 
             synchronized (lock) {
@@ -889,10 +968,127 @@ final class AirPlayOut {
             }
         }
 
-        if (got < 0) {
-            return;
+        if (song.broken()) {
+            throw new IOException(song.why());
         }
 
+        boolean sound = false;
+
+        if (got > 0) {
+
+            try {
+                sound = decodeMp3(item);
+            } catch (IOException e) {
+
+                // In the middle of a song there is nothing to begin again
+                if (item.given > 0) {
+                    throw e;
+                }
+
+                owner.note("not decoded as MP3, " + e.getMessage());
+            }
+        }
+
+        // Not one MP3 frame in it, or none that gave a sound. The reader for
+        // any kind wants all of the file
+        if (!sound) {
+
+            while (song.waitWhole(500) == 0) {
+
+                synchronized (lock) {
+
+                    if (dropped(item)) {
+                        return;
+                    }
+                }
+            }
+
+            decodeWhole(item);
+        }
+    }
+
+    // A file read whole by a reader that knows more kinds than MP3
+    private void decodeWhole(Item item) throws IOException, InterruptedException {
+
+        Mp3Song song = item.song;
+
+        owner.note("read another way, " + song.about());
+
+        long fromUs = item.from * 1000000L / RATE;
+        Whole whole = owner.whole(song.bytes(), song.size(), fromUs);
+        Resample resample = null;
+        long given = 0;
+        long drop = -1;
+        long total = 0;
+
+        try {
+
+            short[] out;
+
+            while ((out = whole.next()) != null) {
+
+                synchronized (lock) {
+
+                    if (dropped(item)) {
+                        return;
+                    }
+                }
+
+                int count = out.length / 2;
+                int from = 0;
+
+                if (count == 0) {
+                    continue;
+                }
+
+                // It begins a little before the place asked for
+                if (drop < 0) {
+
+                    drop = Math.max(0, (fromUs - whole.firstUs()) * whole.hz() / 1000000L);
+                    total = whole.firstUs() * whole.hz() / 1000000L;
+                    resample = whole.hz() == RATE ? null : new Resample(whole.hz(), RATE);
+                }
+
+                total += count;
+                from = (int) Math.min(drop, count);
+                drop -= from;
+                count -= from;
+
+                if (count == 0) {
+                    continue;
+                }
+
+                if (resample != null) {
+
+                    out = resample.go(out, from, count);
+                    from = 0;
+                    count = out.length / 2;
+                }
+
+                if (!put(item, out, from, count, given == 0 && count > 0)) {
+                    return;
+                }
+
+                given += count;
+            }
+
+            if (total > 0) {
+                song.learned(total, whole.hz());
+            }
+        } finally {
+            whole.close();
+        }
+
+        if (given == 0) {
+            throw new IOException("nothing in its file could be played");
+        }
+    }
+
+    // Answers false when nothing at all came out of a song that has more
+    private boolean decodeMp3(Item item) throws IOException, InterruptedException {
+
+        Mp3Song song = item.song;
+        int got;
         int hz = song.hz();
         int per = song.perFrame();
         long target = item.from * hz / RATE + song.skip();
@@ -904,6 +1100,7 @@ final class AirPlayOut {
 
             long drop = target - (long) first * per - decoder.leaves();
             long place = target - song.skip();
+            long began = place;
             boolean marked = false;
 
             for (int n = first; ; n++) {
@@ -913,7 +1110,7 @@ final class AirPlayOut {
                     synchronized (lock) {
 
                         if (dropped(item)) {
-                            return;
+                            return true;
                         }
                     }
                 }
@@ -951,14 +1148,18 @@ final class AirPlayOut {
                     }
 
                     if (!put(item, part, partFrom, partCount, !marked)) {
-                        return;
+                        return true;
                     }
 
-                    marked = marked || partCount > 0;
+                    if (!marked && partCount > 0) {
+
+                        marked = true;
+                        owner.note("decoded as " + song.about());
+                    }
                 }
 
                 if (got < 0) {
-                    return;
+                    return marked || total - began < hz;
                 }
             }
         } finally {
@@ -999,6 +1200,7 @@ final class AirPlayOut {
             }
 
             ringIn += count;
+            item.given += count;
             lock.notifyAll();
             return true;
         }
