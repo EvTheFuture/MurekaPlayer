@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.25";
+    const VERSION = "2.1.0.26";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -54215,6 +54215,7 @@
 
             if (arg === true) {
                 refreshCredits(false);
+                refreshCreateModels();
             }
 
             publishHostSoon();
@@ -77681,18 +77682,34 @@
     // What an instrumental wish starts with, the box holds that much less
     const CREATE_EASY_INSTRUMENTAL = "Instrumental ";
     const CREATE_THEME_MAX = 500;
-    const CREATE_MODEL = "mureka-9.5";
-
     // Mureka's models, as its create page names them and as it asks for them,
-    // the newest first
-    const CREATE_MODELS = [
-        { label: "V9.5", value: "mureka-9.5" },
-        { label: "V9", value: "mureka-9" },
-        { label: "V8", value: "mureka-8" },
-        { label: "O2", value: "mureka-o2" },
-        { label: "V7.6", value: "mureka-7.6" },
-        { label: "V7.5", value: "mureka-7.5" }
-    ];
+    // in its order. These stand until Mureka's own list has been read, see
+    // refreshCreateModels. remix is whether a model can remix a song
+    const CREATE_MODELS_KEY = "mureka_create_models_v1";
+    const CREATE_MODELS_PATH = "/api/pgc/model/list";
+    const CREATE_MODELS_EVERY_MS = 60 * 60 * 1000;
+    const CREATE_MODELS_KNOWN = {
+        main: "mureka-9.6",
+        list: [
+            { label: "V9.6", value: "mureka-9.6", remix: false },
+            { label: "V9.5", value: "mureka-9.5", remix: true },
+            { label: "V9", value: "mureka-9", remix: true },
+            { label: "V8", value: "mureka-8.0.1", remix: true },
+            { label: "O2", value: "mureka-o2", remix: false },
+            { label: "V7.5-all", value: "mureka-7.5all", remix: false }
+        ],
+        at: 0
+    };
+
+    // Names a kept form may hold from before, and Mureka's name for each
+    const CREATE_MODELS_OLD = { "mureka-8": "mureka-8.0.1", "mureka-7.5": "mureka-7.5all" };
+
+    // The model a form had before it was noted whether it was chosen
+    const CREATE_MODEL_BEFORE = "mureka-9.5";
+
+    let createModelsNow = null;
+    let createModelsLooking = false;
+    let createModelsTriedAt = 0;
     const CREATE_UPLOAD_MAX = 60 * 1024 * 1024;
 
     let createDraft = null;
@@ -78080,9 +78097,168 @@
     // shown pressed while it is the one remixed
     const CREATE_REMIX_VIA = ["resources", "library", "upload", "record"];
 
+    // The list as kept or as Mureka sent it, only what can be used of it.
+    // null when nothing can
+    function createCleanModels(m) {
+
+        const list = [];
+
+        for (const x of m && Array.isArray(m.list) ? m.list : []) {
+
+            if (!x || typeof x.label !== "string" || typeof x.value !== "string" || !/^[\w.-]{1,40}$/.test(x.value)) {
+                continue;
+            }
+
+            const label = x.label.trim().slice(0, 20);
+            const twice = list.some(function (y) {
+                return y.value === x.value;
+            });
+
+            if (label && !twice && list.length < 20) {
+                list.push({ label: label, value: x.value, remix: x.remix === true });
+            }
+        }
+
+        if (!list.length) {
+            return null;
+        }
+
+        const main = list.some(function (y) {
+            return y.value === m.main;
+        }) ? m.main : list[0].value;
+
+        return { main: main, list: list, at: Number(m.at) || 0 };
+    }
+
+    function createModels() {
+
+        if (!createModelsNow) {
+
+            try {
+                createModelsNow = createCleanModels(JSON.parse(localStorage.getItem(CREATE_MODELS_KEY) || "null"));
+            } catch (e) {
+                createModelsNow = null;
+            }
+
+            createModelsNow = createModelsNow || CREATE_MODELS_KNOWN;
+        }
+
+        return createModelsNow;
+    }
+
+    function createModelNamed(name) {
+
+        const low = String(name || "").toLowerCase();
+
+        return createModels().list.find(function (m) {
+            return m.label.toLowerCase() === low || m.value === low || m.value === CREATE_MODELS_OLD[low];
+        }) || null;
+    }
+
+    // The models the form can go with, a remix only with those that can
+    function createModelsFor(d) {
+
+        const list = createModels().list;
+
+        if (!d.remix || d.kind === "easy") {
+            return list;
+        }
+
+        const can = list.filter(function (m) {
+            return m.remix;
+        });
+
+        return can.length ? can : list;
+    }
+
+    // The model the form goes with: the one in it, or for a remix the first
+    // that can when it cannot
+    function createModelOf(d) {
+
+        const list = createModelsFor(d);
+
+        return list.some(function (m) {
+            return m.value === d.model;
+        }) ? d.model : list[0].value;
+    }
+
+    // Mureka's own list read as Create opens, at most once an hour, so a new
+    // model shows without a new version of the player
+    async function refreshCreateModels() {
+
+        const now = Date.now();
+        const age = now - createModels().at;
+
+        if (createModelsLooking || (age >= 0 && age < CREATE_MODELS_EVERY_MS) || now - createModelsTriedAt < 60000) {
+            return;
+        }
+
+        createModelsLooking = true;
+        createModelsTriedAt = now;
+
+        try {
+
+            const res = await timedFetch(CREATE_MODELS_PATH + "?time=" + now, { credentials: "include", cache: "no-store" }, 15000);
+            const json = await res.json();
+            const data = res.ok && json && json.code === 0 && json.data ? json.data : {};
+            const got = createCleanModels({
+                main: data.default_model && data.default_model.model,
+                list: (Array.isArray(data.official_models) ? data.official_models : []).map(function (m) {
+
+                    return m && {
+                        label: m.display_name,
+                        value: m.model,
+                        remix: Array.isArray(m.supported_control_types) && m.supported_control_types.indexOf("remix") >= 0
+                    };
+                }),
+                at: now
+            });
+
+            if (!got) {
+                throw new Error("HTTP " + res.status + ", no models in the answer");
+            }
+
+            const names = function (m) {
+                return m.main + " of " + m.list.map(function (x) {
+                    return x.label + (x.remix ? " (remix)" : "");
+                }).join(", ");
+            };
+
+            if (names(got) !== names(createModels())) {
+                dbgLog("Create", "Mureka's models: " + names(got));
+            }
+
+            createModelsNow = got;
+            localStorage.setItem(CREATE_MODELS_KEY, JSON.stringify(got));
+        } catch (e) {
+            dbgLog("Create", "Mureka's models could not be read, those known are used: " + errText(e));
+        }
+
+        createModelsLooking = false;
+
+        // The form again, its model may be gone or follow Mureka's choice
+        createDraft = createCleanDraft(loadCreateDraft());
+
+        if (createUi) {
+            paintCreate(true);
+        }
+
+        publishHostSoon();
+    }
+
+    // Whether the model in a kept form was chosen, and not just Mureka's
+    // choice at the time. A form from before this was noted: chosen when it
+    // is another than the one every form then started with
+    function createModelPicked(x) {
+
+        return !!createModelNamed(x.model)
+            && (x.modelPicked === true || (x.modelPicked === undefined && x.model !== CREATE_MODEL_BEFORE));
+    }
+
     function createCleanDraft(d) {
 
         const x = d && typeof d === "object" ? d : {};
+        const picked = createModelPicked(x);
         const lengths = createLengths();
         const wild = Math.round(Number(x.wildness));
 
@@ -78128,9 +78304,10 @@
             setAuto: x.setAuto === true,
             setFrom: createText(x.setFrom, 40),
             setFromName: createText(x.setFromName, 80),
-            model: CREATE_MODELS.some(function (m) {
-                return m.value === x.model;
-            }) ? x.model : CREATE_MODEL
+
+            // The model chosen, else the one Mureka chooses at the time
+            model: picked ? createModelNamed(x.model).value : createModels().main,
+            modelPicked: picked
         };
     }
 
@@ -78183,6 +78360,10 @@
         // A set chosen by hand stays as chosen
         if (changes && changes.setId !== undefined && changes.setAuto === undefined) {
             changes = Object.assign({}, changes, { setAuto: false });
+        }
+
+        if (changes && changes.model !== undefined && changes.modelPicked === undefined) {
+            changes = Object.assign({}, changes, { modelPicked: true });
         }
 
         createDraft = createCleanDraft(Object.assign({}, loadCreateDraft(), changes || {}));
@@ -79312,7 +79493,7 @@
                 b.advanced_options = advanced;
             }
 
-            b.model = d.model;
+            b.model = createModelOf(d);
 
             return b;
         }
@@ -79330,7 +79511,7 @@
             b.mode = 0;
             b.parent_song_id = null;
             b.template_id = createTemplateOf(d, style);
-            b.model = d.model;
+            b.model = createModelOf(d);
             b.character = { id: Number.isSafeInteger(id) ? id : d.characterId };
 
             return b;
@@ -79354,7 +79535,7 @@
         if (!remix) {
 
             b.advanced_options = advanced;
-            b.model = d.model;
+            b.model = createModelOf(d);
         }
 
         return b;
@@ -80098,7 +80279,7 @@
                         structured_input: {
                             version: "agent.user_input.v1",
                             tool_type: "",
-                            selected_model: d.model || CREATE_MODELS[0].value,
+                            selected_model: d.model,
                             references: [],
                             vocals: [],
                             audios: [],
@@ -81833,10 +82014,7 @@
         const lyrics = createLyricsText(lyricsRaw);
         const style = createStyleOf(data, s, song);
         const instrumental = Number(song.generation_method) === 7 || Number(s.generation_method) === 7;
-        const modelName = String(s.model || song.model || "").toLowerCase();
-        const model = CREATE_MODELS.find(function (m) {
-            return m.label.toLowerCase() === modelName || m.value === modelName;
-        });
+        const model = createModelNamed(s.model || song.model);
         const character = s.character && typeof s.character === "object" ? s.character : (song.character && typeof song.character === "object" ? song.character : null);
         const gender = String(s.vocal_gender || s.gender || (s.prompt && s.prompt.gender) || "").toLowerCase();
         const changes = {
@@ -81965,10 +82143,7 @@
         const prompt = r.prompt && typeof r.prompt === "object" ? r.prompt : null;
         const style = text(prompt ? prompt.content : r.prompt) || text(r.style) || text(r.desc);
         const gender = String(prompt && prompt.gender || r.gender || "").toLowerCase();
-        const modelName = String(r.model || "").toLowerCase();
-        const model = modelName ? CREATE_MODELS.find(function (m) {
-            return m.label.toLowerCase() === modelName || m.value === modelName;
-        }) : null;
+        const model = createModelNamed(r.model);
         const character = r.character && typeof r.character === "object" ? r.character : null;
         const advanced = r.advanced_options && typeof r.advanced_options === "object" ? r.advanced_options : null;
 
@@ -82281,6 +82456,7 @@
         paintCreate(false);
         paintCreateCredits(false);
         refreshCredits(false);
+        refreshCreateModels();
         publishHostSoon();
     }
 
@@ -82494,12 +82670,8 @@
         ui.modelBox = document.createElement("div");
         ui.modelBox.classList.add("mp-col8");
         ui.modelBox.appendChild(createLabelRow("Model"));
-        ui.modelRow = trimSegments(CREATE_MODELS, function () {
-            return loadCreateDraft().model;
-        }, function (v) {
-            changeCreateDraft({ model: v });
-        });
-        ui.modelBox.appendChild(ui.modelRow);
+        ui.modelRow = null;
+        ui.modelKey = "";
         createEl.appendChild(ui.modelBox);
 
         // Easy: a wish in words, Mureka's agent writes and makes the songs
@@ -83027,6 +83199,34 @@
 
     // The page drawn from the form. fields: the text fields too, which are
     // left alone while typed in
+    // The models to choose from, drawn anew when Mureka has others or a
+    // remix leaves some out
+    function paintCreateModels(ui, d) {
+
+        const list = createModelsFor(d);
+        const key = JSON.stringify(list);
+
+        if (key !== ui.modelKey) {
+
+            const row = trimSegments(list, function () {
+                return createModelOf(loadCreateDraft());
+            }, function (v) {
+                changeCreateDraft({ model: v });
+            });
+
+            if (ui.modelRow) {
+                ui.modelRow.replaceWith(row);
+            } else {
+                ui.modelBox.appendChild(row);
+            }
+
+            ui.modelRow = row;
+            ui.modelKey = key;
+        }
+
+        ui.modelRow.paint();
+    }
+
     function paintCreate(fields) {
 
         const ui = createUi;
@@ -83072,7 +83272,7 @@
         ui.characterName.textContent = d.characterId ? d.characterName || "Character " + d.characterId : "No character chosen yet";
         ui.advBox.style.display = character || d.remix ? "none" : "flex";
         ui.modelBox.style.display = song && d.remix ? "none" : "flex";
-        ui.modelRow.paint();
+        paintCreateModels(ui, d);
         ui.remixName.textContent = d.remix
             ? "Remixing " + (d.remixName || d.remix.title || "a song")
                 + (d.remix.trim_end_ms ? ", " + (d.remix.trim_start_ms > 0 ? "from " + trimTimeText(d.remix.trim_start_ms / 1000) + ", " : "")
@@ -85465,7 +85665,8 @@
             lengths: createLengths(),
             sets: createSetChoices(),
             suggest: loadCreateDraft().setOn ? createSuggestSet() : "",
-            models: CREATE_MODELS,
+            models: createModelsFor(loadCreateDraft()),
+            model: createModelOf(loadCreateDraft()),
             credits: creditsNow,
             creditsLooking: !!creditsLooking
         };
@@ -130276,15 +130477,29 @@
                 ui.remixVia[via].setAttribute("aria-pressed", on ? "true" : "false");
             }
 
-            if (Array.isArray(c.models) && !ui.model) {
+            // Drawn anew when Mureka has other models, or a remix leaves out
+            // those that cannot
+            const modelKey = Array.isArray(c.models) ? JSON.stringify(c.models) : "";
 
-                ui.model = crSegments(c.models, "model");
-                ui.model.classList.add("crWide", "crModels");
-                ui.modelSlot.replaceWith(ui.model);
+            if (modelKey && modelKey !== ui.modelKey) {
+
+                const row = crSegments(c.models, "model");
+
+                row.classList.add("crWide", "crModels");
+                (ui.model || ui.modelSlot).replaceWith(row);
+                ui.model = row;
+                ui.modelKey = modelKey;
+                ui.modelHas = c.models.map(function (m) {
+                    return m.value;
+                });
+                ui.acts = ui.acts.filter(function (x) {
+                    return x.isConnected || !x.closest(".crModels");
+                });
             }
 
             if (ui.model) {
-                ui.model.paint(fresh.model);
+                // One the remix leaves out: the one the phone goes with
+                ui.model.paint(ui.modelHas.indexOf(fresh.model) >= 0 ? fresh.model : c.model);
             }
 
             ui.modelBox.style.display = song && fresh.remix && fresh.kind !== "easy" ? "none" : "flex";

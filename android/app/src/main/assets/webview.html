@@ -40871,15 +40871,29 @@
                 ui.remixVia[via].setAttribute("aria-pressed", on ? "true" : "false");
             }
 
-            if (Array.isArray(c.models) && !ui.model) {
+            // Drawn anew when Mureka has other models, or a remix leaves out
+            // those that cannot
+            const modelKey = Array.isArray(c.models) ? JSON.stringify(c.models) : "";
 
-                ui.model = crSegments(c.models, "model");
-                ui.model.classList.add("crWide", "crModels");
-                ui.modelSlot.replaceWith(ui.model);
+            if (modelKey && modelKey !== ui.modelKey) {
+
+                const row = crSegments(c.models, "model");
+
+                row.classList.add("crWide", "crModels");
+                (ui.model || ui.modelSlot).replaceWith(row);
+                ui.model = row;
+                ui.modelKey = modelKey;
+                ui.modelHas = c.models.map(function (m) {
+                    return m.value;
+                });
+                ui.acts = ui.acts.filter(function (x) {
+                    return x.isConnected || !x.closest(".crModels");
+                });
             }
 
             if (ui.model) {
-                ui.model.paint(fresh.model);
+                // One the remix leaves out: the one the phone goes with
+                ui.model.paint(ui.modelHas.indexOf(fresh.model) >= 0 ? fresh.model : c.model);
             }
 
             ui.modelBox.style.display = song && fresh.remix && fresh.kind !== "easy" ? "none" : "flex";

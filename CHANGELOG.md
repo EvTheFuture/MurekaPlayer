@@ -4,6 +4,12 @@
 
 In development.
 
+- **V9.6 in Create.** The models come from Mureka's own list now, read as
+  Create opens, so the next one shows by itself. A form where no other
+  model was chosen starts with the one Mureka recommends, V9.6 today. V9.6
+  cannot remix, so a remix shows only the models that can. V8 is asked for
+  by the name Mureka has for it now, V7.6 is gone from Mureka's list and
+  V7.5 is called V7.5-all there. (2.1.0.26)
 - **A Mureka tab behind another one stays silent.** Safari opened again on
   another tab could start the song in the Mureka tab, long after something
   else had stopped it. The player now plays on by itself only when its tab
