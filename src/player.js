@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.24";
+    const VERSION = "2.1.0.25";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -3813,6 +3813,20 @@
     // the MediaSession pause action. A pause without this flag is an operating
     // system interruption, such as a call or another app taking the audio
     let userPaused = false;
+
+    // When a pause no one asked for stopped the song, 0 once it plays again
+    let interruptedAt = 0;
+
+    // Safari plays an interrupted song on by itself, also in a tab out of
+    // view, as when Safari is opened again on another tab. Right after a
+    // short interruption that is wanted, later it is music out of nowhere
+    const SELF_PLAY_MS = 2 * 60 * 1000;
+
+    // True once such a song was paused again, until a play is asked for
+    let selfPlayStopped = false;
+
+    // How many times a play was asked for
+    let playAsks = 0;
 
     // A song loaded without starting it: the song after one deleted while
     // the player was paused. Kept to that song and for a short while, so a
@@ -23645,6 +23659,11 @@
         // not first at a song switch, so the first pause already fades in
         audioOn("playing", function () {
 
+            // Paused again before it was heard
+            if (selfPlayStopped) {
+                return;
+            }
+
             // Through the sound profile, the engine running with the song
             if (sound().on) {
 
@@ -23841,7 +23860,7 @@
             audioUnlocked = true;
 
             // The silent unlock sound is not a song
-            if (isPriming()) {
+            if (isPriming() || selfPlayStopped) {
                 return;
             }
 
@@ -23996,6 +24015,10 @@
                 return;
             }
 
+            if (stopSelfPlay()) {
+                return;
+            }
+
             userPaused = false;
 
             // Re-claim the controls, iOS hands them to whatever played last
@@ -24071,6 +24094,10 @@
             syncWakeLock();
 
             resetIdleTimer();
+
+            if (!userPaused && audio.paused && !atSongEnd()) {
+                interruptedAt = interruptedAt || Date.now();
+            }
 
             if (iosEngineDead && !userPaused) {
 
@@ -27457,6 +27484,7 @@
 
         mediaPauseAt = 0;
         userPaused = false;
+        interruptedAt = Date.now();
         dbgLog("Audio", "the pause from the lock screen controls was an interruption, the sound engine is interrupted (" + why + ")");
         setStatus("Interrupted: " + (currentSong.title || "Untitled"));
         setupMediaSession();
@@ -33867,6 +33895,9 @@
         }
 
         userPaused = false;
+        interruptedAt = 0;
+        selfPlayStopped = false;
+        playAsks += 1;
         iosSessionPlayback();
         resumeIosCtx("play");
         prepareSound();
@@ -36657,12 +36688,127 @@
     let resyncPlayAt = 0;
     const RESYNC_PLAY_GAP_MS = 1500;
 
+    // A look at whether the tab is really in front is under way, and how
+    // long it may take
+    let resyncLooking = false;
+    const RESYNC_LOOK_MS = 6000;
+
     // A second look a moment after a tab shown without the focus yet
     let resyncFocusRetry = 0;
 
     // The watchdog interval and the position it last sampled
     let watchdogTimer = null;
     let watchdogLast = -1;
+
+    // Whether this tab says it is the one in front
+    function tabInFront() {
+        return !document.hidden && (typeof document.hasFocus !== "function" || document.hasFocus());
+    }
+
+    // Whether this tab really is the one in front, asked of the screen and
+    // not of the page's word for it: Safari opened again can tell a tab
+    // behind another that it is shown and has the focus. Only the tab that
+    // is seen gets frames to draw, so it has to be drawn for a while without
+    // a break. Then one of the two is called, the other one after limitMs
+    const FRONT_MS = 800;
+    const FRONT_FRAMES = 10;
+    const FRONT_BREAK_MS = 300;
+
+    function whenInFront(yes, no, limitMs) {
+
+        let from = 0;
+        let last = 0;
+        let frames = 0;
+        let done = false;
+
+        const timer = setTimeout(function () {
+
+            done = true;
+            no();
+        }, limitMs);
+
+        const frame = function () {
+
+            if (done) {
+                return;
+            }
+
+            const now = Date.now();
+
+            if (!tabInFront() || now - last > FRONT_BREAK_MS) {
+
+                from = now;
+                frames = 0;
+            }
+
+            last = now;
+            frames += 1;
+
+            if (frames >= FRONT_FRAMES && now - from >= FRONT_MS) {
+
+                done = true;
+                clearTimeout(timer);
+                yes();
+                return;
+            }
+
+            requestAnimationFrame(frame);
+        };
+
+        requestAnimationFrame(frame);
+    }
+
+    // The song playing with no play asked for, long after an interruption:
+    // paused for good when this tab is not the one in front. True when it
+    // was paused at once, and a tab that says it is in front is looked at
+    // first. In the app the player's page is out of view most of the time,
+    // and there it plays on as before
+    function stopSelfPlay() {
+
+        const at = interruptedAt;
+
+        interruptedAt = 0;
+
+        if (!at || isApkHost()) {
+            return false;
+        }
+
+        const ago = Date.now() - at;
+
+        dbgLog("Audio", "the browser plays the song on by itself " + Math.round(ago / 1000) + " s after the interruption, the tab "
+            + (tabInFront() ? "in front" : "in the background"));
+
+        if (ago < SELF_PLAY_MS) {
+            return false;
+        }
+
+        const stop = function () {
+
+            dbgLog("Audio", "paused again, another tab is in front");
+            selfPlayStopped = true;
+            userPaused = true;
+            audio.pause();
+        };
+
+        if (!tabInFront()) {
+
+            stop();
+            return true;
+        }
+
+        const id = currentSong ? currentSong.song_id : null;
+        const asked = playAsks;
+
+        whenInFront(function () {
+        }, function () {
+
+            if (audio && !audio.paused && playAsks === asked && currentSong && currentSong.song_id === id) {
+                stop();
+            }
+        }, FRONT_MS * 2);
+
+        return false;
+    }
 
     // Bring the UI and the element back in step after the page was in the
     // background. Two things go wrong on iOS. The element can be paused with
@@ -36707,7 +36853,7 @@
             // or a page shown can come to a tab in the background too, and
             // music starting there out of nowhere is not wanted. It plays on
             // once the tab is brought to the front, which sends these again
-            if (!isApkHost() && (document.hidden || (typeof document.hasFocus === "function" && !document.hasFocus()))) {
+            if (!isApkHost() && !tabInFront()) {
 
                 dbgLog("Audio", "not played on by itself, the tab is in the background");
 
@@ -36743,9 +36889,40 @@
             }
 
             resyncPlayAt = Date.now();
-            setupMediaSession();
-            resendArtOnResume();
-            startAudioPlayback();
+
+            const playOn = function () {
+
+                setupMediaSession();
+                resendArtOnResume();
+                startAudioPlayback();
+            };
+
+            if (isApkHost()) {
+
+                playOn();
+                return;
+            }
+
+            // Its word for being in front is not enough, see whenInFront
+            if (resyncLooking) {
+                return;
+            }
+
+            resyncLooking = true;
+            whenInFront(function () {
+
+                resyncLooking = false;
+
+                if (audio && audio.paused && audio.src && currentSong && !userPaused && !templateHear) {
+
+                    dbgLog("Audio", "played on by itself, the tab is in front");
+                    playOn();
+                }
+            }, function () {
+
+                resyncLooking = false;
+                dbgLog("Audio", "not played on by itself, the tab is not the one seen");
+            }, RESYNC_LOOK_MS);
             return;
         }
 

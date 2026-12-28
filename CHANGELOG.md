@@ -4,6 +4,13 @@
 
 In development.
 
+- **A Mureka tab behind another one stays silent.** Safari opened again on
+  another tab could start the song in the Mureka tab, long after something
+  else had stopped it. The player now plays on by itself only when its tab
+  is really seen: Safari has to draw it for most of a second, its word for
+  being in front is not enough. When Safari itself starts the song in a tab
+  that is not in front, more than 2 minutes after it was stopped, it is
+  paused again until Play is pressed. The app is as before. (2.1.0.25)
 - **The button to the playing song works in folded sets too.** In the web
   view nothing happened when the playing song was in a folded set, or folded
   among the songs the filters leave out, and had begun after the list was
