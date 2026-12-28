@@ -4,6 +4,14 @@
 
 In development.
 
+- **Fast songs at their own tempo, not half.** A liquid drum and bass song at
+  177 BPM came out at 88, one of the measures being 84% where 85% was asked.
+  From 160 to 185 BPM the kick and bass may now be a little weaker between
+  the beats when all the sound is strong there. A tempo worked out before
+  Mureka gave the song one is worked out once more when the two disagree.
+  All tempos are worked out again as songs come up. (2.1.0.22)
+- **Stats for nerds counted another song's lyrics.** A song without lyrics
+  showed the number of lines of the last song that had them. (2.1.0.22)
 - **AirPlay plays the songs that stayed silent.** Some songs, newer ones
   above all, were sent as silence. Bytes in a file that is not a plain MP3
   were taken for MP3 frames and given to the decoder, which gave no sound.

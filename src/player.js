@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.21";
+    const VERSION = "2.1.0.22";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -393,7 +393,7 @@
     // the way of working them out changes (v). A tempo is used only when
     // the beat stood out clearly enough (TEMPO_SURE, 0 to 1)
     const DETECTED_BPM_KEY = "mureka_detected_bpm_v1";
-    const TEMPO_VERSION = 9;
+    const TEMPO_VERSION = 10;
     const TEMPO_SURE = 0.5;
 
     // localStorage key for star ratings, song_id to 0 to 5. A song missing
@@ -6482,7 +6482,8 @@
                     map.set(String(key), { bpm: Number(e[0]) || 0, sure: Number(e[1]) || 0, first: Number(e[2]) || 0,
                         moved: Number(e[3]) || 0, half: Number(e[4]) || 0, halfDouble: Number(e[5]) || 0,
                         hinted: typeof e[6] === "string" ? e[6] : "", deep: Number(e[7]) || 0,
-                        thirds: Number(e[8]) || 0, thirdsDeep: Number(e[9]) || 0, v: v, turn: Number(e[11]) || 0 });
+                        thirds: Number(e[8]) || 0, thirdsDeep: Number(e[9]) || 0, v: v, turn: Number(e[11]) || 0,
+                        asked: Number(e[12]) || 0 });
                 }
             }
         } catch (e) {
@@ -6507,7 +6508,7 @@
 
             detectedBpm.forEach(function (t, key) {
                 out[key] = [t.bpm, t.sure, t.first || 0, t.moved || 0, t.half || 0, t.halfDouble || 0, t.hinted || "", t.deep || 0,
-                    t.thirds || 0, t.thirdsDeep || 0, t.v || TEMPO_VERSION, t.turn || 0];
+                    t.thirds || 0, t.thirdsDeep || 0, t.v || TEMPO_VERSION, t.turn || 0, t.asked || 0];
             });
 
             try {
@@ -6519,12 +6520,20 @@
     }
 
     // Whether a song's tempo was worked out the way used now. One worked
-    // out an older way still counts in the lists until then
-    function tempoDone(id) {
+    // out an older way still counts in the lists until then. Mureka may give
+    // a new song its tempo only later: when that is another one than was
+    // found without it, the song is looked at once more with it
+    function tempoDone(song) {
 
-        const t = detectedBpm.get(String(id));
+        const t = detectedBpm.get(String(song.song_id));
 
-        return !!(t && t.v === TEMPO_VERSION);
+        if (!t || t.v !== TEMPO_VERSION) {
+            return false;
+        }
+
+        const mureka = murekaBpm(song);
+
+        return !(mureka > 0 && !t.asked && t.bpm > 0 && Math.abs(t.bpm - mureka) > mureka * 0.04);
     }
 
     // The tempo worked out from the song, whole beats, 0 when not worked
@@ -41693,7 +41702,10 @@
         // The lyrics as the drum shows them
         part("Lyrics");
 
-        const steps = lyricCyl && Array.isArray(lyricCyl.steps) ? lyricCyl.steps : [];
+        // Those of the playing song only. The drum keeps the last ones it
+        // showed when a song has none, or has them left out
+        const steps = lyricCyl && Array.isArray(lyricCyl.steps) && lyricRows.length > 0 && lyricCylFor === lyricRows
+            ? lyricCyl.steps : [];
         const lines = steps.filter(function (x) {
             return x.kind === "line";
         }).length;
@@ -41701,7 +41713,8 @@
             return x.kind === "pause";
         }).length;
 
-        add("Lines", lines || "None");
+        add("Lines", lines || (lyricRows.length === 0 ? "None"
+            : lyricRows.length + (lyricsHidden(song) ? ", not shown, the song counts as instrumental" : ", not shown now")));
 
         if (lines) {
 
@@ -42556,7 +42569,7 @@
         }
 
         // The tempo from the same decoding, after the waveform
-        if (tempoWanted() && !tempoDone(song.song_id)) {
+        if (tempoWanted() && !tempoDone(song)) {
 
             setTimeout(function () {
 
@@ -42678,6 +42691,14 @@
     const TEMPO_TURN = 1;
     const TEMPO_TURN_HALF = 0.7;
     const TEMPO_TURN_MAX = 185;
+
+    // In that same range, 160 to 185 BPM, the deep band may be a little
+    // weaker halfway when all the sound is strong there. A song at 177 came
+    // out at 88: 84% in the deep band where 85% was asked, 87% in all the
+    // sound. Real songs at 81 to 92 have at most 66% in the deep band and
+    // 58% in all the sound
+    const TEMPO_BOTH_DEEP = 0.8;
+    const TEMPO_BOTH_HALF = 0.8;
 
     async function detectTempo(data, rate, hint) {
 
@@ -43159,7 +43180,10 @@
             hinted = "thirds";
         }
 
-        if (upTo <= TEMPO_MAX && half >= upShare && deepHalf >= upDeep) {
+        const fast = upTo > TEMPO_UP_HIGH && upTo <= TEMPO_TURN_MAX && !near(first)
+            && half >= TEMPO_BOTH_HALF && deepHalf >= TEMPO_BOTH_DEEP;
+
+        if (upTo <= TEMPO_MAX && (fast || half >= upShare && deepHalf >= upDeep)) {
 
             best = best / 2;
             moved = 1;
@@ -43284,7 +43308,7 @@
 
         const id = String(song.song_id);
 
-        if (!tempoWanted() || tempoDone(id) || !cachedIds.has(song.song_id)) {
+        if (!tempoWanted() || tempoDone(song) || !cachedIds.has(song.song_id)) {
             return;
         }
 
@@ -43383,7 +43407,7 @@
                 // Done meanwhile, or no longer coming up and not asked for
                 const asked = tempoAsked.delete(next[0]);
 
-                if (tempoDone(next[0]) || (!asked && !tempoNear(next[1]))) {
+                if (tempoDone(next[1]) || (!asked && !tempoNear(next[1]))) {
                     continue;
                 }
 
@@ -43432,7 +43456,7 @@
 
         const id = String(song.song_id);
 
-        if (tempoDone(id)) {
+        if (tempoDone(song)) {
             return;
         }
 
@@ -43461,7 +43485,7 @@
 
         detectedBpm.set(id, r ? { bpm: r.bpm, sure: r.sure, first: r.first, moved: r.moved, half: r.half, halfDouble: r.halfDouble,
             hinted: r.hinted, deep: r.deep, thirds: r.thirds, thirdsDeep: r.thirdsDeep, barred: r.barred || 0, bar: r.bar || 0, v: TEMPO_VERSION,
-            turn: r.turn || 0 }
+            turn: r.turn || 0, asked: murekaBpm(song) }
             : { bpm: 0, sure: 0, first: 0, moved: 0, half: 0, halfDouble: 0, hinted: "", deep: 0, thirds: 0, thirdsDeep: 0, v: TEMPO_VERSION });
         saveDetectedBpmSoon();
         noteTempo(song, r, Date.now() - t0);
@@ -73500,7 +73524,7 @@
 
         // A tempo not worked out yet, or worked out an older way, is worked
         // out now when the song is stored here, and the row above follows
-        if (tempoWanted() && !isStubSong(song) && cachedIds.has(song.song_id) && !tempoDone(song.song_id)) {
+        if (tempoWanted() && !isStubSong(song) && cachedIds.has(song.song_id) && !tempoDone(song)) {
 
             tempoAsked.add(infoBpmId);
             queueTempo(song, true);
