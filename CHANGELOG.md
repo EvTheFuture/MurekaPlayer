@@ -4,6 +4,14 @@
 
 In development.
 
+- **Undo and Redo in Create.** Two buttons at the top take back up to 100
+  steps, one at a time, and forth again: letters typed without a pause,
+  a field cleared, a choice, a slider, a song to remix, what Mureka wrote,
+  Reset and Use in Create. A note says what was undone. The mobile page and
+  the web view go through the same steps, and Ctrl or Cmd with Z works on a
+  keyboard, Shift with it or Y for Redo. The top of the mobile page now
+  stays as the form scrolls. The steps last until the page is opened again.
+  (2.1.0.28)
 - **Songs are stored also when Safari's store has stopped answering.** After
   a long time in the background Safari can refuse every read and write of
   stored songs until the page is reloaded, and nothing was cached until

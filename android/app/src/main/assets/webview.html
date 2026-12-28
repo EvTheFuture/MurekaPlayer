@@ -1915,6 +1915,27 @@
         min-width: 76px;
     }
 
+    /* All on one line on a phone, the buttons saying what this is */
+    @media (max-width: 480px) {
+        html.phone #crTop {
+            gap: 6px;
+            justify-content: flex-end;
+        }
+
+        html.phone #crTitle {
+            display: none;
+        }
+
+        html.phone #crRedo {
+            margin-right: auto;
+        }
+    }
+
+    #crUndo:disabled,
+    #crRedo:disabled {
+        opacity: 0.35;
+    }
+
     /* Ringed in grey, apart from the ringed helpers beside it */
     .chip.crGrey {
         color: #b8b8c0;
@@ -8351,6 +8372,8 @@
     <div id="crBox">
         <div id="crTop">
             <span id="crTitle">Create</span>
+            <button class="chip iconOnly" id="crUndo" type="button" data-icon="undo" aria-label="Undo" title="Undo" disabled></button>
+            <button class="chip iconOnly" id="crRedo" type="button" data-icon="redo" aria-label="Redo" title="Redo" disabled></button>
             <button class="chip crGrey" id="crReset" type="button">Reset</button>
             <button class="chip crPrimary" id="crMake" type="button">Create</button>
             <button class="chip iconOnly" id="crClose" type="button" data-icon="close" aria-label="Close" title="Close"></button>
@@ -9147,6 +9170,14 @@
             ["circle", { cx: "15", cy: "12", r: "1.4", fill: "currentColor", stroke: "none" }],
             ["circle", { cx: "9", cy: "18", r: "1.4", fill: "currentColor", stroke: "none" }],
             ["circle", { cx: "15", cy: "18", r: "1.4", fill: "currentColor", stroke: "none" }]
+        ],
+        undo: [
+            ["polyline", { points: "9 14 4 9 9 4" }],
+            ["path", { d: "M4 9h10.5a5.5 5.5 0 0 1 0 11H11" }]
+        ],
+        redo: [
+            ["polyline", { points: "15 14 20 9 15 4" }],
+            ["path", { d: "M20 9H9.5a5.5 5.5 0 0 0 0 11H13" }]
         ],
         chevronDown: [
             ["polyline", { points: "6 9 12 15 18 9" }]
@@ -39905,7 +39936,88 @@
         clearTimeout(crSendTimer);
         crSendTimer = setTimeout(crFlush, 500);
         paintCrCounts();
+        paintCrSteps(null, false);
     }
+
+    // Undo and Redo. The steps are kept by the phone, so both pages go back
+    // through the same ones. Several presses are taken one after another,
+    // each after what was typed here has been sent
+    let crSteps = { back: 0, forth: 0, backName: "", forthName: "" };
+    let crStepping = Promise.resolve();
+
+    function paintCrSteps(steps, busy) {
+
+        if (steps) {
+            crSteps = steps;
+        }
+
+        const typed = Object.keys(crPending).length > 0;
+
+        const paint = function (b, word, on, name) {
+
+            const text = on && name ? word + ": " + name : word;
+
+            b.disabled = !on || busy;
+            b.title = text;
+            b.setAttribute("aria-label", text);
+        };
+
+        paint($("crUndo"), "Undo", crSteps.back > 0 || typed, typed ? "" : crSteps.backName);
+        paint($("crRedo"), "Redo", crSteps.forth > 0 && !typed, crSteps.forthName);
+    }
+
+    function crStep(back) {
+
+        crStepping = crStepping.then(function () {
+            return crFlush();
+        }).then(function (sent) {
+
+            if (sent && sent.ok === false) {
+
+                toast(sent.why, "bad");
+                return null;
+            }
+
+            return crAsk({ op: back ? "undo" : "redo" });
+        }).then(function (r) {
+
+            if (!r) {
+                return;
+            }
+
+            if (!r.ok || !r.state) {
+
+                toast(r.why || "The Android device could not be reached", "bad");
+                return;
+            }
+
+            // Typed on meanwhile, that stays
+            crSent = {};
+            paintCreatePop(r.state, Object.keys(crPending).length === 0);
+        });
+    }
+
+    // Ctrl or Cmd with Z, with Shift or Y for Redo, while the form shows
+    // and the key is not for another field
+    document.addEventListener("keydown", function (ev) {
+
+        const key = String(ev.key).toLowerCase();
+
+        if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.isComposing || (key !== "z" && (key !== "y" || ev.shiftKey))) {
+            return;
+        }
+
+        const field = ev.target && ev.target.closest && ev.target.closest("input, textarea, select");
+
+        if ($("crPop").style.display !== "flex" || $("crPick").style.display === "flex" || $("crWait").style.display === "flex"
+            || (field && !$("crForm").contains(field))) {
+            return;
+        }
+
+        ev.preventDefault();
+        ev.stopPropagation();
+        crStep(key === "z" && !ev.shiftKey);
+    }, true);
 
     function crFlush() {
 
@@ -40986,6 +41098,10 @@
                 b.disabled = !!c.busy;
             }
         }
+
+        if (!c.local) {
+            paintCrSteps(c.steps || null, !!c.busy);
+        }
     }
 
     // A helper's or a list's answer: a reason shown when it did not work
@@ -41879,6 +41995,12 @@
         }
 
         crAsk({ op: "stop" });
+    });
+    $("crUndo").addEventListener("click", function () {
+        crStep(true);
+    });
+    $("crRedo").addEventListener("click", function () {
+        crStep(false);
     });
     $("crReset").addEventListener("click", function () {
 

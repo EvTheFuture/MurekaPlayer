@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.27";
+    const VERSION = "2.1.0.28";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -60333,6 +60333,22 @@
         return svg;
     }
 
+    function iconUndo() {
+
+        return makeSvgIcon([
+            ["polyline", { points: "9 14 4 9 9 4" }],
+            ["path", { d: "M4 9h10.5a5.5 5.5 0 0 1 0 11H11" }]
+        ], 18);
+    }
+
+    function iconRedo() {
+
+        return makeSvgIcon([
+            ["polyline", { points: "15 14 20 9 15 4" }],
+            ["path", { d: "M20 9H9.5a5.5 5.5 0 0 0 0 11H13" }]
+        ], 18);
+    }
+
     function iconPlay() {
 
         return makeFilledIcon([
@@ -78763,6 +78779,7 @@
 
         // The form again, its model may be gone or follow Mureka's choice
         createDraft = createCleanDraft(loadCreateDraft());
+        createNoteStep("quiet");
 
         if (createUi) {
             paintCreate(true);
@@ -78857,15 +78874,257 @@
         }
 
         createDraft = createCleanDraft(raw);
+        createSteps.seen = createFieldTexts(createDraft);
 
         return createDraft;
     }
 
+    // The steps taken on the form, for Undo and Redo, until the page is
+    // opened again. A step holds what it changed, field by field, before
+    // and after, so undoing it leaves alone what the player itself put in
+    // since, as the set the last songs went into. next holds the steps
+    // undone, seen the form as it was when last looked at
+    const CREATE_STEPS_MAX = 100;
+    const CREATE_TYPING_PAUSE_MS = 1500;
+    const CREATE_TYPING_LONGEST_MS = 10000;
+    const CREATE_BIG_EDIT = 30;
+    const createSteps = { past: [], next: [], seen: null, held: null };
+
+    // The fields a step is named by, more than one field to a name
+    const CREATE_STEP_NAMES = {
+        kind: "Kind of song", model: "Model", title: "Title", lyrics: "Lyrics", style: "Style", voice: "Voice",
+        characterId: "Voice", characterName: "Voice", remix: "Remix", remixName: "Remix", remixTitle: "Remix",
+        remixStyle: "Remix", remixSource: "Remix", remixVia: "Remix", lengthMs: "Length", wildness: "Wildness",
+        playMode: "Once they are ready", setOn: "Set", setId: "Set", setName: "Set", easyText: "Wish",
+        easyInstrumental: "Instrumental", easyChat: "Chat"
+    };
+
+    // Changed a little at a time: letters typed, a slider dragged
+    const CREATE_TYPED = ["title", "lyrics", "style", "easyText", "setName", "lengthMs", "wildness"];
+
+    function createFieldTexts(d) {
+
+        const out = {};
+
+        for (const k of Object.keys(d)) {
+            out[k] = JSON.stringify(d[k]);
+        }
+
+        return out;
+    }
+
+    function createStepName(step) {
+
+        const names = [];
+
+        for (const k of Object.keys(step.fields)) {
+
+            const name = CREATE_STEP_NAMES[k];
+
+            if (name && names.indexOf(name) < 0) {
+                names.push(name);
+            }
+        }
+
+        return names.length > 2 || names.length === 0 ? "The form" : names.join(" and ");
+    }
+
+    // Whether the change goes on with the last step: the same field typed
+    // in without a pause. A long text put in or taken out at once is a step
+    // of its own
+    function createGoesOn(last, fields, now) {
+
+        const keys = Object.keys(fields);
+        const k = keys[0];
+
+        if (!last || !last.typed || createSteps.next.length > 0 || keys.length !== 1 || CREATE_TYPED.indexOf(k) < 0
+            || Object.keys(last.fields).join() !== k) {
+            return false;
+        }
+
+        return now - last.at < CREATE_TYPING_PAUSE_MS && now - last.from < CREATE_TYPING_LONGEST_MS;
+    }
+
+    // Looks at what changed on the form and keeps it as a step. how is
+    // "typed" for letters and sliders, "step" for a choice, and "quiet" for
+    // what the player changes by itself, which is no step
+    function createNoteStep(how) {
+
+        const seen = createSteps.seen;
+        const texts = createFieldTexts(createDraft);
+
+        createSteps.seen = texts;
+
+        if (!seen || how === "quiet") {
+            return;
+        }
+
+        const fields = {};
+        let named = false;
+
+        for (const k of Object.keys(texts)) {
+
+            if (texts[k] !== seen[k]) {
+
+                fields[k] = { from: seen[k], to: texts[k] };
+                named = named || !!CREATE_STEP_NAMES[k];
+            }
+        }
+
+        // Nothing that shows on the form
+        if (!named) {
+            return;
+        }
+
+        const now = Date.now();
+        const past = createSteps.past;
+        const last = past[past.length - 1];
+        const keys = Object.keys(fields);
+        const big = keys.length === 1 && Math.abs(fields[keys[0]].to.length - fields[keys[0]].from.length) > CREATE_BIG_EDIT;
+        const held = createSteps.held;
+        let step = null;
+
+        if (held && held.step && last === held.step) {
+            step = last;
+        } else if (!held && how === "typed" && !big && createGoesOn(last, fields, now)) {
+            step = last;
+        }
+
+        if (!step) {
+
+            step = { fields: fields, from: now, at: now, typed: how === "typed" && !big, next: createSteps.next };
+            past.push(step);
+            createSteps.next = [];
+
+            if (past.length > CREATE_STEPS_MAX) {
+                past.shift();
+            }
+
+            if (held) {
+                held.step = step;
+            }
+
+            return;
+        }
+
+        step.at = now;
+
+        for (const k of keys) {
+
+            if (step.fields[k]) {
+                step.fields[k].to = fields[k].to;
+            } else {
+                step.fields[k] = fields[k];
+            }
+
+            if (step.fields[k].from === step.fields[k].to) {
+                delete step.fields[k];
+            }
+        }
+
+        // Back to how it was, a word typed and taken out again or a helper
+        // that failed: no step, and what could be redone still can
+        if (Object.keys(step.fields).length === 0) {
+
+            past.pop();
+            createSteps.next = step.next;
+
+            if (held) {
+                held.step = null;
+            }
+        }
+    }
+
+    // Everything changed until the work is done is one step, a text filling
+    // in as Mureka writes it
+    async function createOneStep(work) {
+
+        const held = { step: null };
+
+        createSteps.held = held;
+
+        try {
+            return await work();
+        } finally {
+
+            if (createSteps.held === held) {
+                createSteps.held = null;
+            }
+        }
+    }
+
+    // One step back, or forth again. False when there is none
+    function createStep(back) {
+
+        const from = back ? createSteps.past : createSteps.next;
+
+        loadCreateDraft();
+
+        if (createBusy || from.length === 0) {
+            return false;
+        }
+
+        const step = from.pop();
+        const changes = {};
+
+        for (const k of Object.keys(step.fields)) {
+            changes[k] = JSON.parse(back ? step.fields[k].from : step.fields[k].to);
+        }
+
+        // The next letter typed starts a step of its own
+        step.typed = false;
+        (back ? createSteps.next : createSteps.past).push(step);
+        createDraft = createCleanDraft(Object.assign({}, createDraft, changes));
+        saveCreateDraft("quiet");
+
+        if (isShown(createEl)) {
+            paintCreate(false);
+        }
+
+        showToast((back ? "Undone: " : "Redone: ") + createStepName(step), true);
+
+        return true;
+    }
+
+    // The Undo of a note: the step it told of taken back, or when more was
+    // done since, that part of the form put back as a step of its own
+    function createUndoOf(restore) {
+
+        const step = createSteps.past[createSteps.past.length - 1];
+
+        return function () {
+
+            if (step && createSteps.past[createSteps.past.length - 1] === step) {
+                createStep(true);
+            } else {
+                restore();
+            }
+        };
+    }
+
+    // How far back and forth it goes, for the buttons here and in the web
+    // view
+    function createStepsState() {
+
+        const past = createSteps.past;
+        const next = createSteps.next;
+
+        return {
+            back: past.length,
+            forth: next.length,
+            backName: past.length ? createStepName(past[past.length - 1]) : "",
+            forthName: next.length ? createStepName(next[next.length - 1]) : ""
+        };
+    }
+
     let createSaveTimer = 0;
 
-    // Kept a moment after the last change, typing does not write each key
-    function saveCreateDraft() {
+    // Kept a moment after the last change, typing does not write each key.
+    // how as in createNoteStep, typed when not said
+    function saveCreateDraft(how) {
 
+        createNoteStep(how || "typed");
+        paintCreateSteps();
         clearTimeout(createSaveTimer);
         createSaveTimer = setTimeout(function () {
 
@@ -78879,8 +79138,9 @@
         publishHostSoon();
     }
 
-    // A change to the form from anywhere, the phone's page drawn again
-    function changeCreateDraft(changes) {
+    // A change to the form from anywhere, the phone's page drawn again. how
+    // as in createNoteStep, a step when not said
+    function changeCreateDraft(changes, how) {
 
         // A set chosen by hand stays as chosen
         if (changes && changes.setId !== undefined && changes.setAuto === undefined) {
@@ -78892,7 +79152,7 @@
         }
 
         createDraft = createCleanDraft(Object.assign({}, loadCreateDraft(), changes || {}));
-        saveCreateDraft();
+        saveCreateDraft(how || "step");
 
         if (isShown(createEl)) {
             paintCreate(true);
@@ -80671,7 +80931,7 @@
         const d = loadCreateDraft();
 
         if (title && d.easyChat && d.easyChat.session === sessionId && !d.easyChat.title) {
-            changeCreateDraft({ easyChat: Object.assign({}, d.easyChat, { title: title }) });
+            changeCreateDraft({ easyChat: Object.assign({}, d.easyChat, { title: title }) }, "quiet");
         }
     }
 
@@ -81815,7 +82075,7 @@
         }
 
         createFollowName = name;
-        changeCreateDraft({ setId: id, setAuto: true, setFrom: id, setFromName: name });
+        changeCreateDraft({ setId: id, setAuto: true, setFrom: id, setFromName: name }, "quiet");
         dbgLog("Create", "the form's set is now " + createSetText(loadCreateDraft()) + ", while the name stays " + JSON.stringify(name));
     }
 
@@ -81860,7 +82120,7 @@
 
         if (want !== d.setId) {
 
-            changeCreateDraft({ setId: want, setAuto: true });
+            changeCreateDraft({ setId: want, setAuto: true }, "quiet");
             dbgLog("Create", "the name is now " + JSON.stringify(name) + ", the songs go " + createSetText(loadCreateDraft()));
         }
     }
@@ -81886,7 +82146,7 @@
 
         // The form asks for a new set again
         if (loadCreateDraft().setId === into.made) {
-            changeCreateDraft({ setId: "new", setAuto: false, setFrom: "", setFromName: "" });
+            changeCreateDraft({ setId: "new", setAuto: false, setFrom: "", setFromName: "" }, "quiet");
         }
     }
 
@@ -82396,13 +82656,13 @@
         }
 
         changeCreateDraft(changes);
-        showToast(name + " cleared", true, function () {
+        showToast(name + " cleared", true, createUndoOf(function () {
 
             const back = {};
 
             back[field] = before;
             changeCreateDraft(back);
-        });
+        }));
     }
 
     // Everything on the form back to how it starts, with Undo
@@ -82411,16 +82671,16 @@
         const before = Object.assign({}, loadCreateDraft());
 
         createDraft = createCleanDraft({});
-        saveCreateDraft();
+        saveCreateDraft("step");
         createNote = { text: "", bad: false, at: 0 };
 
         if (isShown(createEl)) {
             paintCreate(false);
         }
 
-        showToast("The form starts over", true, function () {
+        showToast("The form starts over", true, createUndoOf(function () {
             changeCreateDraft(before);
-        });
+        }));
     }
 
     // A button ringed in a color instead of filled
@@ -82897,9 +83157,9 @@
             changeCreateDraft(changes);
             setCreateNote("From \"" + (song.title || "the song") + "\", made in Easy mode: the next wish goes on in its chat"
                 + (changes.easyFrom ? ". New song makes one from its style" + (changes.lyrics ? " and lyrics" : "") + " instead" : ""));
-            showToast("Easy mode goes on in the song's chat", true, function () {
+            showToast("Easy mode goes on in the song's chat", true, createUndoOf(function () {
                 changeCreateDraft(before);
-            });
+            }));
 
             return true;
         }
@@ -82915,9 +83175,9 @@
             + (read.remix ? (read.remixed ? ", remixing " + (read.changes.remixName || "the same uploaded song")
             : ", a remix, but Mureka does not say of which song. Remixes made from now on, here or on Mureka's site, are remembered") : ""),
             read.remix && !read.remixed);
-        showToast("The form has the song's title, lyrics and style", true, function () {
+        showToast("The form has the song's title, lyrics and style", true, createUndoOf(function () {
             changeCreateDraft(before);
-        });
+        }));
 
         return true;
     }
@@ -83084,6 +83344,85 @@
         return row;
     }
 
+    // Undo and Redo at the top of the form
+    function createStepButton(icon, back) {
+
+        const b = document.createElement("button");
+
+        b.type = "button";
+        b.appendChild(icon());
+        b.style.cssText = "flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:36px;height:32px;padding:0;border:none;border-radius:6px;background:#333;color:#fff;cursor:pointer";
+        b.addEventListener("click", function () {
+            createStep(back);
+        });
+
+        return b;
+    }
+
+    // Lit while there is a step to take, each named for what it changes
+    function paintCreateSteps() {
+
+        if (!createUi) {
+            return;
+        }
+
+        const s = createStepsState();
+
+        const paint = function (b, word, count, name) {
+
+            const off = !!createBusy || count === 0;
+            const text = count > 0 ? word + ": " + name : word;
+
+            b.disabled = off;
+            b.style.opacity = off ? "0.35" : "1";
+            b.title = text;
+            b.setAttribute("aria-label", text);
+        };
+
+        // Half a word is worse than none, on a very narrow screen
+        createUi.heading.style.visibility = createUi.heading.scrollWidth > createUi.heading.clientWidth + 1 ? "hidden" : "";
+        paint(createUi.undoBtn, "Undo", s.back, s.backName);
+        paint(createUi.redoBtn, "Redo", s.forth, s.forthName);
+    }
+
+    // Ctrl or Cmd with Z, with Shift or Y for Redo: null for another key
+    function createStepKey(ev) {
+
+        if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.isComposing) {
+            return null;
+        }
+
+        const key = String(ev.key).toLowerCase();
+
+        if (key === "z") {
+            return !ev.shiftKey;
+        }
+
+        return key === "y" && !ev.shiftKey ? false : null;
+    }
+
+    // The keys while the form shows. The browser's own undo knows nothing
+    // of what the player put in a field
+    document.addEventListener("keydown", function (ev) {
+
+        const back = createStepKey(ev);
+
+        if (back === null || !createUi || !isShown(createEl)) {
+            return;
+        }
+
+        const ui = createUi;
+        const own = [ui.title, ui.lyrics, ui.style, ui.easy, ui.setName].indexOf(ev.target) >= 0;
+
+        if (!own && (isField(ev.target) || !panelEl || !panelEl.contains(ev.target))) {
+            return;
+        }
+
+        ev.preventDefault();
+        ev.stopPropagation();
+        createStep(back);
+    }, true);
+
     function buildCreate() {
 
         // Its choices and switches are the trimmer's, styled under .mp-tr
@@ -83118,20 +83457,25 @@
         const head = document.createElement("div");
         const heading = document.createElement("div");
 
-        head.style.cssText = "display:flex;align-items:center;gap:8px;flex:0 0 auto";
+        // Stays at the top as the form scrolls, so a step can be undone from
+        // the field it was taken in
+        head.style.cssText = "display:flex;align-items:center;gap:6px;flex:0 0 auto;position:sticky;top:-12px;z-index:3;background:#1d1d22;margin:-12px -12px 0;padding:12px 12px 8px";
         heading.textContent = "Create";
-        heading.style.cssText = "flex:1;font-weight:600";
+        heading.style.cssText = "flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600";
+        ui.heading = heading;
+        ui.undoBtn = createStepButton(iconUndo, true);
+        ui.redoBtn = createStepButton(iconRedo, false);
         ui.makeBtn = makeButton("Create", ACCENT, "#000", function () {
             createFromPage(false);
         });
         ui.makeBtn.style.flex = "0 0 auto";
-        ui.makeBtn.style.padding = "6px 18px";
+        ui.makeBtn.style.padding = "6px 14px";
         ui.acts.push(ui.makeBtn);
 
         const closeBtn = makeButton("Close", "#333", "#fff", closeCreate);
 
         closeBtn.style.flex = "0 0 auto";
-        closeBtn.style.padding = "6px 14px";
+        closeBtn.style.padding = "6px 10px";
 
         // Everything back to how it starts, asked first
         ui.resetBtn = createRing(makeButton("Reset", "#333", "#fff", function () {
@@ -83141,9 +83485,11 @@
             ]);
         }), "#b8b8c0");
         ui.resetBtn.style.flex = "0 0 auto";
-        ui.resetBtn.style.padding = "6px 12px";
+        ui.resetBtn.style.padding = "6px 9px";
         ui.acts.push(ui.resetBtn);
         head.appendChild(heading);
+        head.appendChild(ui.undoBtn);
+        head.appendChild(ui.redoBtn);
         head.appendChild(ui.resetBtn);
         head.appendChild(ui.makeBtn);
         head.appendChild(closeBtn);
@@ -83720,6 +84066,8 @@
             b.disabled = !!createBusy;
             b.style.opacity = createBusy ? "0.5" : "1";
         }
+
+        paintCreateSteps();
     }
 
     // The page drawn from the form. fields: the text fields too, which are
@@ -83771,6 +84119,7 @@
             }
         };
 
+        paintCreateSteps();
         put(ui.title, d.title);
         put(ui.lyrics, d.lyrics);
         put(ui.style, d.style);
@@ -83966,7 +84315,14 @@
     // "theme" with the theme, "polish", "match", "surprise" or "random",
     // Surprise me from nothing, the style left out of what is sent. The
     // text fills in as it comes
-    async function createAi(kind, theme) {
+    function createAi(kind, theme) {
+
+        return createOneStep(function () {
+            return createAiNow(kind, theme);
+        });
+    }
+
+    async function createAiNow(kind, theme) {
 
         const d = loadCreateDraft();
 
@@ -84032,9 +84388,9 @@
 
                 changeCreateDraft({ lyrics: got.text });
                 setCreateNote("Mureka updated the lyrics");
-                showToast("Mureka updated the lyrics", true, function () {
+                showToast("Mureka updated the lyrics", true, createUndoOf(function () {
                     changeCreateDraft({ lyrics: before });
-                });
+                }));
             } else if (createDraft.lyrics !== before) {
                 changeCreateDraft({ lyrics: before });
             }
@@ -84067,9 +84423,9 @@
 
             changeCreateDraft({ style: got.text.slice(0, CREATE_STYLE_MAX) });
             setCreateNote("Mureka updated the style");
-            showToast("Mureka updated the style", true, function () {
+            showToast("Mureka updated the style", true, createUndoOf(function () {
                 changeCreateDraft({ style: before });
-            });
+            }));
         } else if (createDraft.style !== before) {
             changeCreateDraft({ style: before });
         }
@@ -86192,6 +86548,7 @@
             suggest: loadCreateDraft().setOn ? createSuggestSet() : "",
             models: createModelsFor(loadCreateDraft()),
             model: createModelOf(loadCreateDraft()),
+            steps: createStepsState(),
             credits: creditsNow,
             creditsLooking: !!creditsLooking
         };
@@ -86220,12 +86577,25 @@
                 changes.setId = createSuggestSet() || "new";
             }
 
-            changeCreateDraft(changes);
+            const typed = Object.keys(changes).every(function (k) {
+                return CREATE_TYPED.indexOf(k) >= 0;
+            });
+
+            // An emptied field is a step, however short its text was
+            const emptied = Object.keys(changes).some(function (k) {
+                return changes[k] === "" && String(d[k] || "").length > 1;
+            });
+
+            changeCreateDraft(changes, typed && !emptied ? "typed" : "step");
 
             if (changes.setOn !== undefined || changes.setId !== undefined) {
                 dbgLog("Create", "from a web view, the new songs go " + createSetText(loadCreateDraft()));
             }
 
+            reply({ ok: true, state: hostCreateState() });
+        } else if (op === "undo" || op === "redo") {
+
+            createStep(op === "undo");
             reply({ ok: true, state: hostCreateState() });
         } else if (op === "reset") {
 
@@ -92044,6 +92414,27 @@
     html.phone #crReset,
     html.phone #crMake {
         min-width: 76px;
+    }
+
+    /* All on one line on a phone, the buttons saying what this is */
+    @media (max-width: 480px) {
+        html.phone #crTop {
+            gap: 6px;
+            justify-content: flex-end;
+        }
+
+        html.phone #crTitle {
+            display: none;
+        }
+
+        html.phone #crRedo {
+            margin-right: auto;
+        }
+    }
+
+    #crUndo:disabled,
+    #crRedo:disabled {
+        opacity: 0.35;
     }
 
     /* Ringed in grey, apart from the ringed helpers beside it */
@@ -98482,6 +98873,8 @@
     <div id="crBox">
         <div id="crTop">
             <span id="crTitle">Create</span>
+            <button class="chip iconOnly" id="crUndo" type="button" data-icon="undo" aria-label="Undo" title="Undo" disabled></button>
+            <button class="chip iconOnly" id="crRedo" type="button" data-icon="redo" aria-label="Redo" title="Redo" disabled></button>
             <button class="chip crGrey" id="crReset" type="button">Reset</button>
             <button class="chip crPrimary" id="crMake" type="button">Create</button>
             <button class="chip iconOnly" id="crClose" type="button" data-icon="close" aria-label="Close" title="Close"></button>
@@ -99278,6 +99671,14 @@
             ["circle", { cx: "15", cy: "12", r: "1.4", fill: "currentColor", stroke: "none" }],
             ["circle", { cx: "9", cy: "18", r: "1.4", fill: "currentColor", stroke: "none" }],
             ["circle", { cx: "15", cy: "18", r: "1.4", fill: "currentColor", stroke: "none" }]
+        ],
+        undo: [
+            ["polyline", { points: "9 14 4 9 9 4" }],
+            ["path", { d: "M4 9h10.5a5.5 5.5 0 0 1 0 11H11" }]
+        ],
+        redo: [
+            ["polyline", { points: "15 14 20 9 15 4" }],
+            ["path", { d: "M20 9H9.5a5.5 5.5 0 0 0 0 11H13" }]
         ],
         chevronDown: [
             ["polyline", { points: "6 9 12 15 18 9" }]
@@ -130036,7 +130437,88 @@
         clearTimeout(crSendTimer);
         crSendTimer = setTimeout(crFlush, 500);
         paintCrCounts();
+        paintCrSteps(null, false);
     }
+
+    // Undo and Redo. The steps are kept by the phone, so both pages go back
+    // through the same ones. Several presses are taken one after another,
+    // each after what was typed here has been sent
+    let crSteps = { back: 0, forth: 0, backName: "", forthName: "" };
+    let crStepping = Promise.resolve();
+
+    function paintCrSteps(steps, busy) {
+
+        if (steps) {
+            crSteps = steps;
+        }
+
+        const typed = Object.keys(crPending).length > 0;
+
+        const paint = function (b, word, on, name) {
+
+            const text = on && name ? word + ": " + name : word;
+
+            b.disabled = !on || busy;
+            b.title = text;
+            b.setAttribute("aria-label", text);
+        };
+
+        paint($("crUndo"), "Undo", crSteps.back > 0 || typed, typed ? "" : crSteps.backName);
+        paint($("crRedo"), "Redo", crSteps.forth > 0 && !typed, crSteps.forthName);
+    }
+
+    function crStep(back) {
+
+        crStepping = crStepping.then(function () {
+            return crFlush();
+        }).then(function (sent) {
+
+            if (sent && sent.ok === false) {
+
+                toast(sent.why, "bad");
+                return null;
+            }
+
+            return crAsk({ op: back ? "undo" : "redo" });
+        }).then(function (r) {
+
+            if (!r) {
+                return;
+            }
+
+            if (!r.ok || !r.state) {
+
+                toast(r.why || "The Android device could not be reached", "bad");
+                return;
+            }
+
+            // Typed on meanwhile, that stays
+            crSent = {};
+            paintCreatePop(r.state, Object.keys(crPending).length === 0);
+        });
+    }
+
+    // Ctrl or Cmd with Z, with Shift or Y for Redo, while the form shows
+    // and the key is not for another field
+    document.addEventListener("keydown", function (ev) {
+
+        const key = String(ev.key).toLowerCase();
+
+        if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.isComposing || (key !== "z" && (key !== "y" || ev.shiftKey))) {
+            return;
+        }
+
+        const field = ev.target && ev.target.closest && ev.target.closest("input, textarea, select");
+
+        if ($("crPop").style.display !== "flex" || $("crPick").style.display === "flex" || $("crWait").style.display === "flex"
+            || (field && !$("crForm").contains(field))) {
+            return;
+        }
+
+        ev.preventDefault();
+        ev.stopPropagation();
+        crStep(key === "z" && !ev.shiftKey);
+    }, true);
 
     function crFlush() {
 
@@ -131117,6 +131599,10 @@
                 b.disabled = !!c.busy;
             }
         }
+
+        if (!c.local) {
+            paintCrSteps(c.steps || null, !!c.busy);
+        }
     }
 
     // A helper's or a list's answer: a reason shown when it did not work
@@ -132010,6 +132496,12 @@
         }
 
         crAsk({ op: "stop" });
+    });
+    $("crUndo").addEventListener("click", function () {
+        crStep(true);
+    });
+    $("crRedo").addEventListener("click", function () {
+        crStep(false);
     });
     $("crReset").addEventListener("click", function () {
 
