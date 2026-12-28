@@ -4,6 +4,14 @@
 
 In development.
 
+- **Songs are stored also when Safari's store has stopped answering.** After
+  a long time in the background Safari can refuse every read and write of
+  stored songs until the page is reloaded, and nothing was cached until
+  then. The player now first asks the store through a new empty frame, and
+  when that does not help it keeps new songs, covers and details in
+  IndexedDB. They play from there, and are moved to the usual store once it
+  answers, at the latest after a reload. Stats for nerds shows which one is
+  in use. (2.1.0.27)
 - **V9.6 in Create.** The models come from Mureka's own list now, read as
   Create opens, so the next one shows by itself. A form where no other
   model was chosen starts with the one Mureka recommends, V9.6 today. V9.6

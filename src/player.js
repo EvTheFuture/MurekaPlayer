@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.26";
+    const VERSION = "2.1.0.27";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -3174,7 +3174,15 @@
     // opened anew, and worked then, for the stats and the debug log
     const storeCounts = { failed: 0, retried: 0, recovered: 0 };
 
+    let spareAsked = false;
+
     function openStore(name) {
+
+        if (!spareAsked) {
+
+            spareAsked = true;
+            loadSpare();
+        }
 
         if (!openStores.has(name)) {
             openStores.set(name, Promise.resolve(storeHandle(name)));
@@ -3183,10 +3191,372 @@
         return openStores.get(name);
     }
 
+    // The spare store: IndexedDB, which still answers when Safari's store of
+    // responses has stopped for good while the page stays open. It takes
+    // what is stored then, and gives it back, until the other store answers
+    // again and it is moved over, see emptySpare. Files as plain bytes, as
+    // Safari's own file objects can be lost with the process that held them
+    const SPARE_DB = "mureka-spare-store";
+    const SPARE_FLAG = "mureka_spare_store_used";
+    const SPARE_MAX_BYTES = 400 * 1024 * 1024;
+    const SPARE_REST_MS = 2 * 60 * 1000;
+
+    // What the spare store holds, the oldest first, each with its size
+    const spareHeld = new Map();
+    let spareDb = null;
+    let spareFailedAt = 0;
+    let spareLoaded = Promise.resolve();
+    let spareEmptying = false;
+
+    function spareKey(name, key) {
+        return name + "\n" + new URL(typeof key === "string" ? key : key.url, location.href).href;
+    }
+
+    function spareOpen() {
+
+        if (spareDb) {
+            return spareDb;
+        }
+
+        const opening = new Promise(function (resolve, reject) {
+
+            const req = indexedDB.open(SPARE_DB, 1);
+
+            req.onupgradeneeded = function () {
+
+                req.result.createObjectStore("files", { keyPath: "key" });
+                req.result.createObjectStore("info", { keyPath: "key" });
+            };
+            req.onsuccess = function () {
+
+                const db = req.result;
+                const gone = function () {
+
+                    if (spareDb === opening) {
+                        spareDb = null;
+                    }
+                };
+
+                db.onclose = gone;
+                db.onversionchange = function () {
+
+                    db.close();
+                    gone();
+                };
+                resolve(db);
+            };
+            req.onerror = function () {
+                reject(req.error || new Error("not opened"));
+            };
+            req.onblocked = function () {
+                reject(new Error("held by another page"));
+            };
+        });
+
+        spareDb = opening;
+        opening.catch(function () {
+
+            if (spareDb === opening) {
+                spareDb = null;
+            }
+        });
+
+        return opening;
+    }
+
+    // One transaction on the spare store, on a connection opened anew when
+    // the one held was lost in the background
+    async function spareRun(mode, work) {
+
+        const once = async function () {
+
+            const db = await spareOpen();
+
+            return await new Promise(function (resolve, reject) {
+
+                const tx = db.transaction(["files", "info"], mode);
+                const req = work(tx.objectStore("files"), tx.objectStore("info"));
+
+                tx.oncomplete = function () {
+                    resolve(req ? req.result : undefined);
+                };
+                tx.onerror = function () {
+                    reject(tx.error || new Error("the transaction failed"));
+                };
+                tx.onabort = tx.onerror;
+            });
+        };
+
+        try {
+            return await once();
+        } catch (e) {
+
+            if (e && e.name === "QuotaExceededError") {
+                throw e;
+            }
+
+            spareDb = null;
+
+            return await once();
+        }
+    }
+
+    // Whether a file can be put in the spare store. After a failure it is
+    // left alone for a while, so songs are not downloaded in vain
+    async function spareReady() {
+
+        if (Date.now() - spareFailedAt < SPARE_REST_MS) {
+            return false;
+        }
+
+        try {
+
+            await spareRun("readonly", function (files, info) {
+                return info.count();
+            });
+
+            return true;
+        } catch (e) {
+
+            spareFailedAt = Date.now();
+            dbgLog("Cache", "the spare store does not answer either: " + errText(e));
+            return false;
+        }
+    }
+
+    async function sparePut(name, key, response) {
+
+        const at = spareKey(name, key);
+        const body = await response.arrayBuffer();
+        const headers = [];
+
+        response.headers.forEach(function (value, field) {
+            headers.push([field, value]);
+        });
+
+        // The oldest out first when it would hold too much
+        let total = body.byteLength;
+        const out = [];
+
+        for (const size of spareHeld.values()) {
+            total += size;
+        }
+
+        for (const entry of spareHeld) {
+
+            if (total <= SPARE_MAX_BYTES) {
+                break;
+            }
+
+            total -= entry[1];
+            out.push(entry[0]);
+        }
+
+        try {
+
+            await spareRun("readwrite", function (files, info) {
+
+                for (const old of out) {
+
+                    files.delete(old);
+                    info.delete(old);
+                }
+
+                files.put({ key: at, status: response.status, headers: headers, body: body });
+                info.put({ key: at, size: body.byteLength, at: Date.now() });
+            });
+        } catch (e) {
+
+            spareFailedAt = Date.now();
+            dbgLog("Cache", "could not be put in the spare store: " + errText(e));
+            throw e;
+        }
+
+        for (const old of out) {
+            spareHeld.delete(old);
+        }
+
+        spareHeld.delete(at);
+        spareHeld.set(at, body.byteLength);
+
+        try {
+            localStorage.setItem(SPARE_FLAG, "1");
+        } catch (e) {
+            // Then it is only used while this page is open
+        }
+    }
+
+    async function spareGet(at) {
+
+        if (!spareHeld.has(at)) {
+            return undefined;
+        }
+
+        const kept = await spareRun("readonly", function (files) {
+            return files.get(at);
+        });
+
+        return kept ? new Response(kept.body, { status: kept.status, headers: kept.headers }) : undefined;
+    }
+
+    async function spareDrop(at) {
+
+        if (!spareHeld.has(at)) {
+            return false;
+        }
+
+        await spareRun("readwrite", function (files, info) {
+
+            files.delete(at);
+            info.delete(at);
+        });
+        spareHeld.delete(at);
+
+        return true;
+    }
+
+    // What the spare store holds from an earlier page, read as this one
+    // opens, and only where it was ever used
+    function loadSpare() {
+
+        try {
+
+            if (localStorage.getItem(SPARE_FLAG) !== "1") {
+                return;
+            }
+        } catch (e) {
+            return;
+        }
+
+        spareLoaded = withinTime(spareRun("readonly", function (files, info) {
+            return info.getAll();
+        }).then(function (list) {
+
+            list.sort(function (a, b) {
+                return a.at - b.at;
+            });
+
+            for (const x of list) {
+                spareHeld.set(x.key, x.size);
+            }
+
+            dbgLog("Cache", "the spare store holds " + list.length + " files from an earlier page");
+            setTimeout(emptySpare, 20000);
+        }).catch(function (e) {
+            dbgLog("Cache", "the spare store could not be read: " + errText(e));
+        }), 5000);
+    }
+
+    // What the spare store took moved to the browser's own store, one file
+    // at a time, once that answers again
+    async function emptySpare() {
+
+        if (spareEmptying || storeBroken || spareHeld.size === 0) {
+            return;
+        }
+
+        spareEmptying = true;
+
+        let moved = 0;
+
+        try {
+
+            for (const at of Array.from(spareHeld.keys())) {
+
+                await backgroundTurn();
+
+                const cut = at.indexOf("\n");
+                const kept = await spareGet(at);
+
+                if (kept) {
+
+                    // Straight to the browser's store, past storeHandle,
+                    // which would put it back in the spare one
+                    await (await storeSource().open(at.slice(0, cut))).put(at.slice(cut + 1), kept);
+                    moved += 1;
+                }
+
+                await spareDrop(at);
+            }
+
+            localStorage.removeItem(SPARE_FLAG);
+        } catch (e) {
+            dbgLog("Cache", "the spare store is emptied later: " + errText(e));
+        }
+
+        spareEmptying = false;
+        dbgLog("Cache", moved + " files moved from the spare store, " + spareHeld.size + " left there");
+    }
+
+    // The browser's stores as this page reaches them, or as a frame made
+    // later reaches them once the page's own way has stopped answering
+    let storeFrame = null;
+
+    function storeSource() {
+        return storeFrame ? storeFrame.contentWindow.caches : caches;
+    }
+
+    // Whether stores asked this way answer, false also when they hang
+    function storeAnswers(source) {
+
+        const asked = Promise.resolve().then(function () {
+            return source.open(AUDIO_CACHE);
+        }).then(function (store) {
+            return store.match("https://mureka-store-check/");
+        }).then(function () {
+            return true;
+        }, function () {
+            return false;
+        });
+
+        return Promise.race([asked, sleep(5000).then(function () {
+            return false;
+        })]);
+    }
+
+    // A page's way to Safari's store can be lost while the store itself is
+    // well. A new document has a way of its own, so an empty frame is made
+    // and asked. True when it answers, and it is used from then on
+    async function tryStoreFrame() {
+
+        let frame = null;
+
+        try {
+
+            frame = document.createElement("iframe");
+            frame.style.display = "none";
+            frame.setAttribute("aria-hidden", "true");
+            document.documentElement.appendChild(frame);
+
+            if (await storeAnswers(frame.contentWindow.caches)) {
+
+                if (storeFrame) {
+                    storeFrame.remove();
+                }
+
+                storeFrame = frame;
+                dbgLog("Cache", "the browser's store answers a new frame, the stored songs can be read again");
+
+                return true;
+            }
+
+            dbgLog("Cache", "the browser's store does not answer a new frame either");
+        } catch (e) {
+            dbgLog("Cache", "a new frame could not ask the browser's store: " + errText(e));
+        }
+
+        if (frame) {
+            frame.remove();
+        }
+
+        return false;
+    }
+
     // A store that asks Safari's store object it holds, and when that
     // fails with Safari's internal error, opens the store anew and asks
     // once more. A store object held while the page was in the background
-    // can stop answering while a newly opened one answers
+    // can stop answering while a newly opened one answers. When that fails
+    // too the spare store is asked
     const STORE_REOPEN_MS = 5000;
 
     function storeHandle(name) {
@@ -3198,7 +3568,7 @@
 
             if (fresh || !held) {
 
-                const opening = caches.open(name);
+                const opening = storeSource().open(name);
 
                 held = opening;
                 opening.catch(function () {
@@ -3212,36 +3582,132 @@
             return held;
         }
 
+        // What the spare store has to say while the browser's own does not
+        // answer. A file it does not hold may still be in the other one, so
+        // the failure stands, and nothing is taken for gone
+        async function askSpare(method, args, e) {
+
+            await spareLoaded;
+
+            try {
+
+                if (method === "put") {
+
+                    await sparePut(name, args[0], args[1]);
+                    return undefined;
+                }
+
+                const at = args.length ? spareKey(name, args[0]) : "";
+
+                if (at && spareHeld.has(at)) {
+
+                    if (method === "keys") {
+                        return [{ url: at.slice(name.length + 1) }];
+                    }
+
+                    if (method === "match") {
+
+                        const kept = await spareGet(at);
+
+                        if (kept) {
+                            return kept;
+                        }
+                    }
+
+                    if (method === "delete") {
+                        return await spareDrop(at);
+                    }
+                }
+            } catch (e2) {
+                // The spare store fails too, told in the log
+            }
+
+            storeCounts.failed += 1;
+            throw e;
+        }
+
+        // The browser's store answered: what the spare one still holds goes
+        // with it
+        async function withSpare(method, args, out) {
+
+            await spareLoaded;
+
+            if (spareHeld.size === 0) {
+                return out;
+            }
+
+            try {
+
+                if (method === "keys" && args.length === 0) {
+
+                    const has = new Set(out.map(function (r) {
+                        return r.url;
+                    }));
+
+                    return out.concat(Array.from(spareHeld.keys()).filter(function (at) {
+                        return at.indexOf(name + "\n") === 0 && !has.has(at.slice(name.length + 1));
+                    }).map(function (at) {
+                        return { url: at.slice(name.length + 1) };
+                    }));
+                }
+
+                const at = args.length ? spareKey(name, args[0]) : "";
+
+                if (!at || !spareHeld.has(at)) {
+                    return out;
+                }
+
+                if (method === "match") {
+                    return out || await spareGet(at);
+                }
+
+                if (method === "keys") {
+                    return out.length ? out : [{ url: at.slice(name.length + 1) }];
+                }
+
+                if (method === "delete" || method === "put") {
+
+                    const dropped = await spareDrop(at);
+
+                    return method === "delete" ? out || dropped : out;
+                }
+            } catch (e) {
+                dbgLog("Cache", "the spare store: " + errText(e));
+            }
+
+            return out;
+        }
+
         async function ask(method, args) {
 
-            let first = args;
-            let spare = null;
+            // A response can be read only once, so a copy goes to each try
+            // and the original is left for the next
+            const copies = method === "put" && args[1] && typeof args[1].clone === "function" && !args[1].bodyUsed;
+            const own = function () {
+                return copies ? [args[0], args[1].clone()] : args;
+            };
 
-            // A response can be read only once, a copy goes first so the
-            // original is left for the second try
-            if (method === "put" && args[1] && typeof args[1].clone === "function" && !args[1].bodyUsed) {
-
-                spare = args[1];
-                first = [args[0], args[1].clone()];
+            // Known not to answer: not asked in vain
+            if (storeBroken) {
+                return await askSpare(method, args, new TypeError("Internal error"));
             }
+
+            let out;
 
             try {
 
                 const c = await cacheNow(false);
 
-                return await c[method].apply(c, first);
+                out = await c[method].apply(c, own());
             } catch (e) {
 
                 if (!isStoreFailure(e)) {
                     throw e;
                 }
 
-                // Already known not to answer, or opened anew a moment ago:
-                // the request fails as it is, the caller falls back
+                // Opened anew a moment ago, not again so soon
                 if (storeBroken || Date.now() - reopenedAt < STORE_REOPEN_MS) {
-
-                    storeCounts.failed += 1;
-                    throw e;
+                    return await askSpare(method, args, e);
                 }
 
                 reopenedAt = Date.now();
@@ -3252,17 +3718,31 @@
                 try {
 
                     const c = await cacheNow(true);
-                    const out = await c[method].apply(c, spare ? [args[0], spare] : args);
 
+                    out = await c[method].apply(c, own());
                     storeCounts.recovered += 1;
                     dbgLog("Cache", method + " in " + name + " worked on the store opened anew");
-                    return out;
                 } catch (e2) {
 
-                    storeCounts.failed += 1;
-                    throw e2;
+                    if (!isStoreFailure(e2)) {
+                        throw e2;
+                    }
+
+                    // A new frame may still reach it, and then this request
+                    // goes there
+                    if (await noteStoreBroken(e2, "asked for " + method + " in " + name)) {
+
+                        const c = await cacheNow(true);
+
+                        out = await c[method].apply(c, own());
+                        storeCounts.recovered += 1;
+                    } else {
+                        return await askSpare(method, args, e2);
+                    }
                 }
             }
+
+            return await withSpare(method, args, out);
         }
 
         return {
@@ -3350,29 +3830,61 @@
 
     // Safari can stop answering for the stored songs while the page stays
     // open, most often after it was in the background a while: every read
-    // fails with an internal error until the page is opened again. Songs
-    // then play from Mureka, their waveforms are worked out from Mureka's
-    // file, and a note says once that reloading the page brings the store
-    // back. When the page is back in view it is asked again
+    // fails with an internal error until the page is opened again. A new
+    // frame is tried first. When that does not help either, songs stored
+    // before play from Mureka and new ones are kept in the spare store, and
+    // a note says once that reloading the page brings the others back
     let storeBroken = false;
+    let storeMending = null;
+    let storeFrameAt = 0;
 
-    function noteStoreBroken(e, doing) {
+    // Answers whether the store can be asked again after all
+    async function noteStoreBroken(e, doing) {
 
-        dbgLog("Cache", "the browser's store failed while " + doing + ": " + errText(e));
-
-        if (storeBroken) {
-            return;
+        if (storeMending) {
+            return await storeMending;
         }
 
+        if (storeBroken) {
+            return false;
+        }
+
+        dbgLog("Cache", "the browser's store failed while " + doing + ": " + errText(e));
         storeBroken = true;
         openStores.clear();
-        probeIndexedDb();
+        storeFrameAt = Date.now();
+        storeMending = tryStoreFrame();
+
+        const mended = await storeMending;
+
+        storeMending = null;
+
+        if (mended) {
+
+            storeWorksAgain();
+            return true;
+        }
 
         // A next song made ready from the store may no longer play either,
         // it is made ready again, from Mureka if need be
         dropNextReady();
-        showToast("The browser stopped answering for the stored songs. They play from Mureka meanwhile,"
-            + " reload the page to store songs again", false);
+
+        const spare = await spareReady();
+
+        dbgLog("Cache", spare ? "songs are kept in the spare store until the page is reloaded" : "songs cannot be stored until the page is reloaded");
+        showToast("The browser stopped answering for the songs stored before, they play from Mureka meanwhile. "
+            + (spare ? "New songs are still stored. Reload the page to get the others back" : "Reload the page to store songs again"), false);
+
+        return false;
+    }
+
+    function storeWorksAgain() {
+
+        storeBroken = false;
+        openStores.clear();
+
+        // What was put in the spare store goes where it belongs
+        emptySpare();
     }
 
     // Whether an error is the browser's store failing, Safari's internal
@@ -3381,46 +3893,49 @@
         return !!(e && e.name === "TypeError" && /internal error/i.test(String(e.message)));
     }
 
-    // Whether the browser's other store, IndexedDB, answers while the song
-    // store does not, for the debug log
-    function probeIndexedDb() {
-
-        try {
-
-            const t0 = Date.now();
-            const req = indexedDB.open("mureka-probe");
-
-            req.onsuccess = function () {
-
-                dbgLog("Cache", "IndexedDB answers (" + (Date.now() - t0) + " ms)");
-                req.result.close();
-            };
-            req.onerror = function () {
-                dbgLog("Cache", "IndexedDB fails too: " + errText(req.error));
-            };
-        } catch (e) {
-            dbgLog("Cache", "IndexedDB not reachable: " + errText(e));
-        }
-    }
-
     setInterval(checkStoreAgain, 30000);
 
-    function checkStoreAgain() {
+    // Asked again now and then, the page's own way first and a new frame
+    // every other minute
+    const STORE_FRAME_EVERY_MS = 2 * 60 * 1000;
 
-        if (!storeBroken || document.hidden) {
+    async function checkStoreAgain() {
+
+        if (!storeBroken || storeMending || document.hidden) {
             return;
         }
 
-        caches.open(AUDIO_CACHE).then(function (store) {
-            return store.match("https://mureka-store-check/");
-        }).then(function () {
+        if (await storeAnswers(caches)) {
 
-            storeBroken = false;
-            openStores.clear();
+            if (storeFrame) {
+
+                storeFrame.remove();
+                storeFrame = null;
+            }
+
             dbgLog("Cache", "the browser's store answers again");
-        }).catch(function () {
-            // Still not answering, asked again next time
-        });
+            storeWorksAgain();
+            return;
+        }
+
+        if (storeBroken && !storeMending && Date.now() - storeFrameAt > STORE_FRAME_EVERY_MS) {
+
+            storeFrameAt = Date.now();
+
+            if (await tryStoreFrame()) {
+                storeWorksAgain();
+            }
+        }
+    }
+
+    // Whether the song can be read here now. Marked as stored is not enough
+    // while the browser's store does not answer
+    function storedHere(song) {
+
+        const url = songUrl(song);
+
+        return cachedIds.has(song.song_id)
+            && (!storeBroken || (!!url && spareHeld.has(spareKey(AUDIO_CACHE, url))));
     }
 
     // A song's file read from Mureka, for its waveform when the stored copy
@@ -13845,8 +14360,17 @@
         try {
             const store = await openStore(AUDIO_CACHE);
 
-            if (await storeHas(store, url)) {
-                return true;
+            try {
+
+                if (await storeHas(store, url)) {
+                    return true;
+                }
+            } catch (e) {
+
+                // Downloaded only when the spare store can take it
+                if (!isStoreFailure(e) || !await spareReady()) {
+                    throw e;
+                }
             }
 
             // Mark as caching so its dot pulses while the file downloads
@@ -23897,7 +24421,7 @@
             // for offline replay is fetched only once playback is running,
             // never in parallel with the initial buffering
             if (settings.directAudio && currentSong
-                && !cachedIds.has(currentSong.song_id)
+                && !storedHere(currentSong)
                 && !cachingIds.has(currentSong.song_id)) {
 
                 fetchToCache(currentSong, true);
@@ -33807,7 +34331,7 @@
             // current when the song reaches the top of the queue
             await withinTime(prefetchDetail(song), 30000);
 
-            if (cachedIds.has(song.song_id)) {
+            if (storedHere(song)) {
                 continue;
             }
 
@@ -42129,7 +42653,8 @@
         part("Device store");
         add("Songs stored", cachedIds.size);
         add("Covers stored", artCachedIds.size);
-        add("State", storeBroken ? "Not answering, reload the page" : "Answering");
+        add("State", storeBroken ? "Not answering, reload the page" : storeFrame ? "Answering through a new frame" : "Answering");
+        add("Spare store", spareHeld.size > 0 ? spareHeld.size + " files" : "");
         add("Retries", storeCounts.retried);
         sub("Worked", storeCounts.recovered);
         sub("Failed", storeCounts.failed);
