@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.23";
+    const VERSION = "2.1.0.24";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -113711,6 +113711,7 @@
         }
 
         const token = listToken;
+        const askedFor = playingIdNow();
 
         listBusy = true;
         showListLoading(true);
@@ -113744,7 +113745,7 @@
 
             listTotal = data.total;
             listLoaded += data.songs.length;
-            listPlayingAt = typeof data.playingAt === "number" ? data.playingAt : -1;
+            noteListPlaying(data, askedFor);
             rowMeta = data.meta || rowMeta;
 
             data.songs.forEach(function (song, i) {
@@ -113752,7 +113753,9 @@
                 // A set's head, as in the Sets view
                 if (song.kind === "set") {
 
-                    $("rows").appendChild(makeSetRow(song, keepListPlace, openSets));
+                    $("rows").appendChild(makeSetRow(song, function () {
+                        keepListPlace();
+                    }, openSets));
                     return;
                 }
 
@@ -113807,6 +113810,24 @@
     // Where the playing song is in the whole list, as the phone last said
     let listPlayingAt = -1;
 
+    // And which song that was
+    let listPlayingAtId = "";
+
+    function noteListPlaying(data, id) {
+
+        listPlayingAt = typeof data.playingAt === "number" ? data.playingAt : -1;
+        listPlayingAtId = id;
+    }
+
+    function playingIdNow() {
+        return state && state.id ? String(state.id) : "";
+    }
+
+    // Asked for with the button, and not to be found
+    function sayNotInList() {
+        toast("The playing song is not in this list");
+    }
+
     // The songs the filters let through, and those shown greyed, as the
     // phone counted them, apart from the rows, where a fold counts once
     let listCount = null;
@@ -113844,13 +113865,13 @@
         return box.scrollTop <= 4;
     }
 
-    // A set opened or folded in a list: read again as far as it was, and
-    // left where it was
-    function keepListPlace() {
+    // A set opened or folded in a list: read again as far as it was, or as
+    // far as upTo, and left where it was. Then goes on with then
+    function keepListPlace(then, upTo) {
 
         const box = $("rows");
         const keep = box.scrollTop;
-        const want = Math.max(listLoaded, PAGE);
+        const want = Math.max(listLoaded, PAGE, upTo || 0);
         let token = 0;
         const more = function () {
 
@@ -113880,17 +113901,21 @@
             }
 
             listKeepAt = -1;
+
+            if (then) {
+                then();
+            }
         };
 
         loadList(true, more);
         token = listToken;
     }
 
-    function keepMiniPlace() {
+    function keepMiniPlace(then, upTo) {
 
         const box = $("miniRows");
         const keep = box.scrollTop;
-        const want = Math.max(miniLoaded, PAGE);
+        const want = Math.max(miniLoaded, PAGE, upTo || 0);
         let token = 0;
         const more = function () {
 
@@ -113920,6 +113945,10 @@
             }
 
             miniKeepAt = -1;
+
+            if (then) {
+                then();
+            }
         };
 
         $("miniRows").dataset.seeking = "";
@@ -115940,13 +115969,14 @@
 
     // Read whole each time, there are never many sets. Opened or folded,
     // the list keeps its place
-    function loadSets(reset) {
+    function loadSets(reset, then) {
 
         const keep = $("rows").scrollTop;
 
         listToken += 1;
 
         const token = listToken;
+        const askedFor = playingIdNow();
 
         listBusy = true;
         showListLoading(true);
@@ -115967,7 +115997,7 @@
             clearRows();
             listTotal = data.songs.length;
             listLoaded = data.songs.length;
-            listPlayingAt = typeof data.playingAt === "number" ? data.playingAt : -1;
+            noteListPlaying(data, askedFor);
             rowMeta = data.meta || rowMeta;
             drawSets($("rows"), data, listQuery, function () {
                 loadSets(false);
@@ -115977,6 +116007,10 @@
             sizeCountRoom();
             quietScroll();
             $("rows").scrollTop = reset ? 0 : keep;
+
+            if (then) {
+                then();
+            }
         }).catch(function () {
 
             listBusy = false;
@@ -115985,7 +116019,7 @@
     }
 
     // The same in the small list over the main page
-    function loadMiniSets(reset) {
+    function loadMiniSets(reset, then) {
 
         const box = $("miniRows");
         const keep = box.scrollTop;
@@ -115993,6 +116027,7 @@
         miniToken += 1;
 
         const token = miniToken;
+        const askedFor = playingIdNow();
 
         miniBusy = true;
 
@@ -116012,6 +116047,7 @@
             miniTotal = data.songs.length;
             miniLoaded = data.songs.length;
             miniPlayingAt = typeof data.playingAt === "number" ? data.playingAt : -1;
+            miniPlayingAtId = askedFor;
             rowMeta = data.meta || rowMeta;
             drawSets(box, data, miniQuery, function () {
                 loadMiniSets(false);
@@ -116030,6 +116066,11 @@
             $("miniCount").textContent = data.setsCount || "";
             miniQuietUntil = Date.now() + 400;
             box.scrollTop = reset ? 0 : keep;
+
+            if (then) {
+                then();
+            }
+
             updateMiniLocate();
         }).catch(function () {
             miniBusy = false;
@@ -121740,7 +121781,7 @@
         }
 
         const token = miniToken;
-        const askedFor = state && state.id ? String(state.id) : "";
+        const askedFor = playingIdNow();
 
         miniBusy = true;
 
@@ -121783,7 +121824,9 @@
 
                 if (song.kind === "set") {
 
-                    $("miniRows").appendChild(makeSetRow(song, keepMiniPlace, openSets));
+                    $("miniRows").appendChild(makeSetRow(song, function () {
+                        keepMiniPlace();
+                    }, openSets));
                     continue;
                 }
 
@@ -121843,7 +121886,24 @@
 
                 $("miniRows").dataset.seeking = "";
                 miniFollow = true;
+
+                // Among the rows read and not there, as in the big list: it
+                // began after its folded set was read
+                if (!reset && playingAt >= 0 && !$("miniRows").querySelector(".row.playing")) {
+
+                    keepMiniPlace(function () {
+                        showMiniPlaying(true);
+                    }, playingAt + 1);
+                    return;
+                }
+
                 showMiniPlaying(seeking === "smooth");
+
+                if (miniSeekAsked && !$("miniRows").querySelector(".row.playing")) {
+                    sayNotInList();
+                }
+
+                miniSeekAsked = false;
             }
 
             updateMiniLocate();
@@ -122033,6 +122093,21 @@
             return;
         }
 
+        // The sets are read whole, with the playing song under its set
+        if (miniView === "sets") {
+
+            loadMiniSets(false, function () {
+
+                if ($("miniRows").querySelector(".row.playing")) {
+                    showMiniPlaying(true);
+                } else {
+                    sayNotInList();
+                }
+            });
+            return;
+        }
+
+        miniSeekAsked = true;
         $("miniRows").dataset.seeking = "smooth";
         loadMini(false);
     });
@@ -122115,6 +122190,9 @@
     // Each state: the playing row lit, and the count or the work shown. A
     // load or rescan that just ended reads the list again
     let miniWasLoading = false;
+
+    // The playing song asked for with the small list's button
+    let miniSeekAsked = false;
 
     function watchMini(s) {
 
@@ -122287,18 +122365,48 @@
     }
 
     // The playing song brought into sight, read further down first when it
-    // is below what is loaded. Where it is comes with any page of the list
-    function followCurrent() {
+    // is below what is loaded. Where it is comes with any page of the list.
+    // Asked for with the button, it says so when the song is not there
+    function followCurrent(asked) {
 
         if (!followPlaying || $("browse").style.display !== "flex") {
             return;
         }
 
-        if (listView === "queue" || $("rows").querySelector(".row.playing")) {
+        const there = function () {
+            return !!$("rows").querySelector(".row.playing");
+        };
 
-            scrollToCurrent(true);
+        // Shown, or said to be nowhere, once all that can be read is
+        const end = function () {
+
+            if (!followPlaying) {
+                return;
+            }
+
+            if (there()) {
+                scrollToCurrent(true);
+            } else if (asked) {
+                sayNotInList();
+            }
+
+            updateRowsLocate();
+        };
+
+        if (listView === "queue" || there()) {
+
+            end();
             return;
         }
+
+        // The sets are read whole, with the playing song under its set
+        if (listView === "sets") {
+
+            loadSets(false, end);
+            return;
+        }
+
+        const id = playingIdNow();
 
         fetchJson("/list?q=" + esc(listQuery) + "&view=" + (listSort || "mureka") + foldParam() + "&offset=0&limit=1").then(function (data) {
 
@@ -122306,12 +122414,26 @@
                 return;
             }
 
-            listPlayingAt = data.playingAt;
+            noteListPlaying(data, id);
+
+            if (listPlayingAt < 0) {
+
+                end();
+                return;
+            }
+
             ensureLoaded(listPlayingAt, function () {
 
-                if (followPlaying) {
-                    scrollToCurrent(true);
+                if (!followPlaying || there()) {
+
+                    end();
+                    return;
                 }
+
+                // Its place is among the rows read, and it is not there: a
+                // folded set or fold shows the playing song, which began
+                // after the list was read. Read again as far as that
+                keepListPlace(end, listPlayingAt + 1);
             });
         }).catch(function () {
         });
@@ -122323,15 +122445,9 @@
         listHandAt = 0;
         setFollow(true);
 
-        if (listView === "queue" || $("rows").querySelector(".row.playing")) {
-
-            scrollToCurrent(true);
-            return;
-        }
-
-        // Where it is now, asked of the phone, as the place last heard may
-        // be from a song ago
-        followCurrent();
+        // Where it is now, asked of the phone when it is not in the rows
+        // read, as the place last heard may be from a song ago
+        followCurrent(true);
     });
 
     // Scrolled by hand: the wheel, a finger, the keys or the scroll bar.
@@ -122398,7 +122514,11 @@
         let show = false;
 
         if ($("browse").style.display === "flex" && state && state.id) {
-            show = row ? !rowInSight(box, row) : listView !== "queue";
+
+            // Not in this list at all the last time the phone was asked
+            const missing = listPlayingAtId === playingIdNow() && listPlayingAt < 0;
+
+            show = row ? !rowInSight(box, row) : listView !== "queue" && !missing;
         }
 
         $("rowsLocate").style.opacity = show ? "1" : "0";

@@ -4,6 +4,12 @@
 
 In development.
 
+- **The button to the playing song works in folded sets too.** In the web
+  view nothing happened when the playing song was in a folded set, or folded
+  among the songs the filters leave out, and had begun after the list was
+  read. The list is now read again as far as the song, in both lists and in
+  the Sets view, and also when it follows the music. When the song is not in
+  the list at all, it says so and the button goes away. (2.1.0.24)
 - **The folded player no longer flickers.** Folded, the player is as wide as
   what it holds. A badge moved to the second line made it narrower and back
   up wider, over and over, so the badges looked drawn twice. The badges now
