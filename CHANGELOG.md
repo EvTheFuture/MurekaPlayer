@@ -4,6 +4,10 @@
 
 In development.
 
+- **The folded player no longer flickers.** Folded, the player is as wide as
+  what it holds. A badge moved to the second line made it narrower and back
+  up wider, over and over, so the badges looked drawn twice. The badges now
+  go by the room there can be, not the room of the moment. (2.1.0.23)
 - **Fast songs at their own tempo, not half.** A liquid drum and bass song at
   177 BPM came out at 88, one of the measures being 84% where 85% was asked.
   From 160 to 185 BPM the kick and bass may now be a little weaker between

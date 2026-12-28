@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.22";
+    const VERSION = "2.1.0.23";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -55365,9 +55365,7 @@
 
         const fit = function () {
 
-            const room = title.clientWidth;
-
-            if (room <= 0) {
+            if (title.clientWidth <= 0) {
                 return;
             }
 
@@ -55377,6 +55375,23 @@
             for (const el of names) {
                 used += el.offsetWidth + HEAD_BADGE_GAP;
             }
+
+            let all = used;
+
+            for (const el of badges) {
+                all += el.offsetWidth > 0 ? el.offsetWidth + HEAD_BADGE_GAP : 0;
+            }
+
+            // The room there would be with every badge on the first line,
+            // and not the room there is now: a folded player is as wide as
+            // what it holds, so a badge moved down made it narrower and up
+            // wider again, back and forth without end. Put back before
+            // anything is drawn
+            title.style.width = all + "px";
+
+            const room = title.clientWidth;
+
+            title.style.width = "";
 
             const top = [];
             const low = [];
@@ -55420,6 +55435,15 @@
                         list[i - 1].after(list[i]);
                     }
                 }
+            }
+
+            // Another width while folded: back in the middle, or inside the
+            // screen where it was dragged
+            if (minimized && window.innerWidth <= 640 && panelEl && panelEl.contains(title) && panelEl.offsetWidth !== miniWide) {
+
+                const vv = window.visualViewport;
+
+                placeMiniBar(vv ? vv.offsetLeft : 0, vv ? vv.offsetTop : 0, vv ? vv.width : window.innerWidth, vv ? vv.height : window.innerHeight);
             }
         };
 
@@ -58869,6 +58893,9 @@
         }
     }
 
+    // The width the folded bar had when it was last placed
+    let miniWide = 0;
+
     // On a phone the folded panel shrinks to a rounded bar as wide as its
     // header needs, placed where it was dragged, or at the top centre until
     // then. Open, it goes back to filling the screen
@@ -58888,13 +58915,17 @@
             return;
         }
 
-        panelEl.style.setProperty("width", "auto", "important");
+        // As wide as its header, wherever it is. An automatic width ends at
+        // the screen's edge, so the place it had decided how much fitted
+        panelEl.style.setProperty("width", "max-content", "important");
         panelEl.style.setProperty("max-width", Math.max(120, width - 16) + "px", "important");
         panelEl.style.setProperty("border-radius", "14px", "important");
 
         const w = panelEl.offsetWidth;
         const h = panelEl.offsetHeight;
         const maxX = Math.max(0, width - w);
+
+        miniWide = w;
         const maxY = Math.max(0, height - h);
 
         let x = Math.round(maxX / 2);
