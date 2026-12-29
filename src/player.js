@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.30";
+    const VERSION = "2.1.0.31";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -93206,6 +93206,37 @@
         line-height: 1.4;
     }
 
+    #crPickFindBox {
+        flex: 1 1 8em;
+        min-width: 0;
+        position: relative;
+        display: flex;
+    }
+
+    #crPickFindBox.has #crPickFind {
+        padding-right: 36px;
+    }
+
+    #crPickFindClear {
+        display: none;
+        position: absolute;
+        right: 0;
+        top: 0;
+        width: 36px;
+        height: 100%;
+        padding: 0;
+        align-items: center;
+        justify-content: center;
+        border: none;
+        background: none;
+        color: #aaa;
+        cursor: pointer;
+    }
+
+    #crPickFindBox.has #crPickFindClear {
+        display: flex;
+    }
+
     #crPickTag,
     #crPickFind {
         flex: 1 1 8em;
@@ -94444,7 +94475,10 @@
         color: var(--text);
     }
 
-    /* The list's own clear button is beside it, not the browser's */
+    /* The fields have a clear button of their own, the browsers' differ or
+       are missing */
+    #search::-webkit-search-cancel-button,
+    #crPickFind::-webkit-search-cancel-button,
     #miniSearch::-webkit-search-cancel-button {
         -webkit-appearance: none;
         appearance: none;
@@ -98345,7 +98379,6 @@
     }
 
     html.phone #closeBrowse,
-    html.phone #clearSearch,
     html.phone #filterText,
     html.phone .chipGroup,
     html.phone .chipSep {
@@ -98357,6 +98390,34 @@
         padding: 0 10px;
         border-radius: 6px;
         font-size: 16px;
+    }
+
+    /* The clear button inside the field at its right end, while there is
+       something to clear, as in the mobile player */
+    html.phone #browseTop {
+        position: relative;
+    }
+
+    html.phone #clearSearch {
+        display: none;
+        position: absolute;
+        right: 0;
+        top: 0;
+        width: 36px;
+        height: 100%;
+        padding: 0;
+        justify-content: center;
+        border: none;
+        background: none;
+        color: #aaa;
+    }
+
+    html.phone #browseTop.has #clearSearch {
+        display: flex;
+    }
+
+    html.phone #browseTop.has #search {
+        padding-right: 36px;
     }
 
     /* The views in one row that scrolls sideways, the filters are behind
@@ -99239,7 +99300,10 @@
             <div id="crPickTop">
                 <span id="crPickTitle"></span>
                 <select id="crPickTag" aria-label="Kind of music"></select>
-                <input id="crPickFind" type="search" placeholder="Find by title" aria-label="Find by title" autocomplete="off">
+                <span id="crPickFindBox">
+                    <input id="crPickFind" type="search" placeholder="Find by title" aria-label="Find by title" autocomplete="off">
+                    <button id="crPickFindClear" type="button" data-icon="clearSearch" aria-label="Clear the search" title="Clear the search"></button>
+                </span>
                 <button class="chip" id="crPickUpload" type="button">Upload a song</button>
                 <button class="chip" id="crPickMore" type="button">More</button>
                 <button class="chip" id="crPickBack" type="button">Back</button>
@@ -115428,7 +115492,6 @@
 
             noteFilters(data.filters);
             paintListCount(data);
-            sizeCountRoom();
 
             // Put back only by the pages read again to keep the place. Any
             // other page, read as the list is scrolled on, leaves it be
@@ -115754,7 +115817,6 @@
             $("counts").textContent = (data.pos < 0 ? "Queue, " + data.total + " to play"
                 : "Queue, " + (data.pos + 1) + " of " + data.total)
                 + (listQuery ? ", " + data.items.length + " matching " + listQuery : "");
-            sizeCountRoom();
 
             quietScroll();
 
@@ -116323,17 +116385,6 @@
 
     // The row a song plays from, a third down the list. Eased when asked
     // for with Now playing, straight there when the list opens
-    // On a phone the count sits inside the search field, which keeps what
-    // is typed clear of it
-    function sizeCountRoom() {
-
-        const count = $("counts");
-        const room = isPhone() && count.parentNode === $("browseTop") && count.textContent
-            ? Math.ceil(count.getBoundingClientRect().width) + 18 : 0;
-
-        $("search").style.paddingRight = room ? room + "px" : "";
-    }
-
     function scrollToCurrent(smooth) {
 
         const box = $("rows");
@@ -117662,7 +117713,6 @@
             });
             noteFilters(data.filters);
             $("counts").textContent = data.setsCount || "";
-            sizeCountRoom();
             quietScroll();
             $("rows").scrollTop = reset ? 0 : keep;
 
@@ -124196,15 +124246,32 @@
         $("browse").style.display = "none";
     });
 
+    // On a phone the clear button shows while there is something to clear
+    function paintSearchClear() {
+        $("browseTop").classList.toggle("has", $("search").value !== "");
+    }
+
+    // Pressed without taking the focus from the field, so a keyboard that
+    // is up stays up for the next search
+    for (const id of ["clearSearch", "crPickFindClear"]) {
+
+        $(id).addEventListener("pointerdown", function (ev) {
+            ev.preventDefault();
+        });
+    }
+
     $("clearSearch").addEventListener("click", function () {
 
+        clearTimeout(searchTimer);
         $("search").value = "";
+        paintSearchClear();
         listQuery = "";
         loadList(true);
     });
 
     $("search").addEventListener("input", function () {
 
+        paintSearchClear();
         clearTimeout(searchTimer);
 
         searchTimer = setTimeout(function () {
@@ -132622,7 +132689,7 @@
         $("crPickTitle").textContent = titles[kind] || "";
         $("crPickUpload").style.display = kind === "resources" ? "" : "none";
         $("crPickTag").style.display = kind === "templates" ? "" : "none";
-        $("crPickFind").style.display = kind === "library" ? "" : "none";
+        $("crPickFindBox").style.display = kind === "library" ? "" : "none";
         $("crPickMore").style.display = "none";
         crPickNote("Asking Mureka");
         showCrPick(true);
@@ -132771,8 +132838,15 @@
             const find = $("crPickFind");
 
             find.value = "";
+            $("crPickFindBox").classList.remove("has");
+            $("crPickFindClear").onclick = function () {
+
+                find.value = "";
+                find.oninput();
+            };
             find.oninput = function () {
 
+                $("crPickFindBox").classList.toggle("has", find.value !== "");
                 clearTimeout(findTimer);
                 findTimer = setTimeout(function () {
 
@@ -136318,7 +136392,6 @@
 
         $("sound").classList.remove("open");
         setIcon($("actionsBtn"), on ? "bars" : "menu");
-        sizeCountRoom();
 
         // The list is open under the player on a phone, and closes with the
         // phone layout, a large screen opens it with the Songs button

@@ -4,6 +4,10 @@
 
 In development.
 
+- **Clear the search in the web view on a phone.** The search field has a
+  clear button at its right end while there is text in it, as in the mobile
+  player. Find by title, for a song to remix in Create, has one too.
+  (2.1.0.31)
 - **The AirPlay icon stays lit while AirPlay plays.** In the web view on a
   phone the sound button was grey whatever played, and lit only while its
   choices were open. It is now lit as long as the music is on an AirPlay
