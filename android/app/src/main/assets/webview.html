@@ -41693,6 +41693,16 @@
                 none.textContent = r.looked === 0 ? "There are no sets yet." : "None of the " + r.looked + " sets looks like what the form makes.";
                 rows.appendChild(none);
             }
+
+            // Not all lyrics were read in time, said by the phone
+            if (r.unread) {
+
+                const more = document.createElement("div");
+
+                more.className = "plRowCount";
+                more.textContent = String(r.unread);
+                rows.appendChild(more);
+            }
         });
     }
 

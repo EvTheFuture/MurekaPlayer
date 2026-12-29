@@ -4,6 +4,13 @@
 
 In development.
 
+- **Find matching sets answers within seconds.** It asked Mureka for the
+  lyrics of up to 40 songs one after another, every time. Now it asks for
+  one song of each set nothing is known of, several at once, and shows the
+  sets after at most about 11 seconds. The rest are read in the background as
+  Create opens, and what the lyrics are compared by is kept, so each song
+  is read once and not again after a reload. The list says when some are
+  still unread. (2.1.0.29)
 - **Undo and Redo in Create.** Two buttons at the top take back up to 100
   steps, one at a time, and forth again: letters typed without a pause,
   a field cleared, a choice, a slider, a song to remix, what Mureka wrote,

@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.28";
+    const VERSION = "2.1.0.29";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -7660,9 +7660,14 @@
     }
 
     // The word triples of each song's lyrics, hashed, to tell the versions
-    // of a song from other songs. Kept for this visit only, filled as
-    // details come in from Mureka or are read from the store
+    // of a song from other songs. Filled as details come in from Mureka or
+    // are read from the store, and kept for the songs in sets, see
+    // loadLyricPrints
     const lyricPrints = new Map();
+
+    // The songs whose lyrics were read and were too short for a print, or
+    // none, so they are not read again and again
+    const lyricPrintless = new Set();
 
     // Lyrics with fewer words than this say nothing about which song it is
     const LYRIC_PRINT_MIN_WORDS = 30;
@@ -7719,7 +7724,14 @@
 
         if (words.length < LYRIC_PRINT_MIN_WORDS) {
 
-            lyricPrints.delete(key);
+            const had = lyricPrints.delete(key);
+
+            if (had || !lyricPrintless.has(key)) {
+
+                lyricPrintless.add(key);
+                saveLyricPrintsSoon(key);
+            }
+
             return;
         }
 
@@ -7729,7 +7741,117 @@
             print.add(hashText(words[i] + " " + words[i + 1] + " " + words[i + 2]));
         }
 
+        const known = lyricPrints.get(key);
+
+        lyricPrintless.delete(key);
         lyricPrints.set(key, print);
+
+        if (!known || known.size !== print.size) {
+            saveLyricPrintsSoon(key);
+        }
+    }
+
+    // The prints of the songs in sets, in one file beside the stored
+    // details, so finding matching sets reads the lyrics of a song once and
+    // not anew every time the page is opened. v goes up when the prints are
+    // made another way
+    const PRINTS_URL = "https://mureka-lyric-prints/all";
+    const PRINTS_VERSION = 1;
+    let printsLoading = null;
+    let printsSaveTimer = 0;
+
+    function loadLyricPrints() {
+
+        if (!printsLoading) {
+
+            printsLoading = (async function () {
+
+                try {
+
+                    const res = await (await openStore(DETAIL_STORE)).match(PRINTS_URL);
+                    const kept = res ? await res.json() : null;
+
+                    if (!kept || kept.v !== PRINTS_VERSION || !kept.songs || typeof kept.songs !== "object") {
+                        return;
+                    }
+
+                    for (const id of Object.keys(kept.songs)) {
+
+                        // Read since the page was opened, that is newer
+                        if (lyricPrints.has(id) || lyricPrintless.has(id)) {
+                            continue;
+                        }
+
+                        const bytes = atob(kept.songs[id]);
+
+                        if (bytes.length === 0) {
+
+                            lyricPrintless.add(id);
+                            continue;
+                        }
+
+                        const raw = new Uint8Array(bytes.length);
+
+                        for (let i = 0; i < bytes.length; i++) {
+                            raw[i] = bytes.charCodeAt(i);
+                        }
+
+                        lyricPrints.set(id, new Set(new Uint32Array(raw.buffer)));
+                    }
+                } catch (e) {
+                    dbgLog("Create", "the kept lyric prints could not be read, " + errText(e));
+                }
+            }());
+        }
+
+        return printsLoading;
+    }
+
+    function saveLyricPrintsSoon(id) {
+
+        if (!songSetOf.has(id) || printsSaveTimer) {
+            return;
+        }
+
+        printsSaveTimer = setTimeout(saveLyricPrints, 5000);
+    }
+
+    async function saveLyricPrints() {
+
+        printsSaveTimer = 0;
+
+        // Those kept before first, or they would be lost
+        await loadLyricPrints();
+
+        const songs = {};
+
+        for (const id of songSetOf.keys()) {
+
+            const print = lyricPrints.get(id);
+
+            if (print) {
+
+                const raw = new Uint8Array(Uint32Array.from(print).buffer);
+                let bytes = "";
+
+                for (let i = 0; i < raw.length; i++) {
+                    bytes += String.fromCharCode(raw[i]);
+                }
+
+                songs[id] = btoa(bytes);
+            } else if (lyricPrintless.has(id)) {
+                songs[id] = "";
+            }
+        }
+
+        try {
+
+            await (await openStore(DETAIL_STORE)).put(PRINTS_URL, new Response(JSON.stringify({ v: PRINTS_VERSION, songs: songs }), {
+                headers: { "Content-Type": "application/json" }
+            }));
+        } catch (e) {
+            dbgLog("Create", "the lyric prints could not be kept, " + errText(e));
+        }
     }
 
     // How much two lyric prints share, 0 to 1
@@ -33975,6 +34097,9 @@
 
         try {
 
+            // The prints kept first, those read here are then known already
+            await loadLyricPrints();
+
             const store = await openStore(DETAIL_STORE);
             const keys = await store.keys();
             const prefix = "https://mureka-detail-cache/";
@@ -54741,6 +54866,7 @@
             if (arg === true) {
                 refreshCredits(false);
                 refreshCreateModels();
+                setTimeout(readLyricsAhead, 1500);
             }
 
             publishHostSoon();
@@ -82368,11 +82494,215 @@
         return createSuggestMemo.id;
     }
 
+    // The lyrics of the sets' songs, read before they are asked for: as
+    // Create opens, from the stored details many at once and then from
+    // Mureka one by one, a little apart. Each only once, see loadLyricPrints
+    const LYRICS_AT_ONCE = 12;
+    const LYRICS_ASKED_AT_ONCE = 6;
+    const LYRICS_APART_MS = 700;
+    const LYRICS_REST_MS = 10 * 60 * 1000;
+    const lyricsNotStored = new Set();
+    const lyricsAsking = new Map();
+    let lyricsAhead = false;
+    let lyricsRestUntil = 0;
+
+    // The songs in sets with lyrics not read yet
+    function setSongsUnread() {
+
+        return cache.songs.filter(function (m) {
+
+            const id = String(m.song_id);
+
+            return songSetOf.has(id) && !lyricPrints.has(id) && !lyricPrintless.has(id)
+                && lyricLengths.get(id) !== 0 && !isPendingSong(m);
+        }).sort(byNewest);
+    }
+
+    // Of the songs given, the first of each set with none of its lyrics
+    // known. The songs of a set are mostly versions of one song, so one
+    // tells a lot
+    function oneOfEachSet(list) {
+
+        const seen = new Set();
+
+        for (const pair of songSetOf) {
+
+            if (lyricPrints.has(pair[0]) || lyricPrintless.has(pair[0])) {
+                seen.add(pair[1].set);
+            }
+        }
+
+        return list.filter(function (m) {
+
+            const set = songSetOf.get(String(m.song_id)).set;
+
+            if (seen.has(set)) {
+                return false;
+            }
+
+            seen.add(set);
+
+            return true;
+        });
+    }
+
+    // The lyrics in a song's details noted. False when the details tell
+    // none, or none yet for a song just made
+    function noteReadLyrics(m, entry) {
+
+        if (!entry || !Array.isArray(entry.lyrics)) {
+            return false;
+        }
+
+        if (entry.lyrics.length === 0 && m.generate_at > 0 && Date.now() - m.generate_at * 1000 < LYRIC_EMPTY_GRACE_MS) {
+            return false;
+        }
+
+        noteLyricPrint(m.song_id, entry.lyrics);
+
+        return true;
+    }
+
+    async function readStoredLyrics(m) {
+
+        const id = String(m.song_id);
+
+        if (!lyricsNotStored.has(id) && !noteReadLyrics(m, await loadDetailFromStore(id)) && !storeBroken) {
+            lyricsNotStored.add(id);
+        }
+    }
+
+    // One song's lyrics from Mureka, never asked for twice at a time. False
+    // when Mureka did not answer
+    function askLyrics(m) {
+
+        const id = String(m.song_id);
+
+        if (!lyricsAsking.has(id)) {
+
+            lyricsAsking.set(id, fetchDetail(m).then(function (entry) {
+
+                // Answered without lyrics: nothing to compare, not again
+                if (entry && !noteReadLyrics(m, entry) && !Array.isArray(entry.lyrics)) {
+                    noteLyricPrint(id, []);
+                }
+
+                return !!entry;
+            }).finally(function () {
+                lyricsAsking.delete(id);
+            }));
+        }
+
+        return lyricsAsking.get(id);
+    }
+
+    // The work done for each in the list, some at a time, until time is up.
+    // What is under way then goes on by itself
+    async function someAtOnce(list, count, until, work) {
+
+        let next = 0;
+
+        const one = async function () {
+
+            while (next < list.length && Date.now() < until) {
+
+                const m = list[next];
+
+                next += 1;
+                await work(m);
+            }
+        };
+
+        const lanes = [];
+
+        for (let i = 0; i < count; i++) {
+            lanes.push(one());
+        }
+
+        await withinTime(Promise.all(lanes), Math.max(0, until - Date.now()));
+    }
+
+    async function readLyricsAhead() {
+
+        if (lyricsAhead || songSetOf.size === 0 || Date.now() < lyricsRestUntil) {
+            return;
+        }
+
+        lyricsAhead = true;
+
+        const t0 = Date.now();
+        let stored = 0;
+        let asked = 0;
+        let refused = 0;
+
+        try {
+
+            await loadLyricPrints();
+
+            const unread = setSongsUnread();
+
+            await someAtOnce(unread, LYRICS_AT_ONCE, Date.now() + 60000, readStoredLyrics);
+
+            const left = setSongsUnread();
+
+            stored = unread.length - left.length;
+
+            // Every set covered first, then the rest of their songs
+            const first = oneOfEachSet(left);
+            const early = new Set(first);
+
+            for (const m of first.concat(left.filter(function (x) {
+                return !early.has(x);
+            }))) {
+
+                if (offlineMode()) {
+                    break;
+                }
+
+                const id = String(m.song_id);
+
+                // Read meanwhile for a search, or in a set no longer
+                if (lyricPrints.has(id) || lyricPrintless.has(id) || !songSetOf.has(id)) {
+                    continue;
+                }
+
+                if (await askLyrics(m)) {
+
+                    asked += 1;
+                    refused = 0;
+                } else {
+                    refused += 1;
+                }
+
+                // Mureka does not answer, left alone for a while
+                if (refused >= 3) {
+
+                    lyricsRestUntil = Date.now() + LYRICS_REST_MS;
+                    break;
+                }
+
+                await sleep(LYRICS_APART_MS);
+            }
+        } catch (e) {
+            dbgLog("Create", "reading the sets' lyrics ahead stopped, " + errText(e));
+        }
+
+        lyricsAhead = false;
+
+        if (stored + asked > 0 || refused > 0) {
+            dbgLog("Create", "the sets' lyrics read ahead: " + stored + " from the store, " + asked + " from Mureka in "
+                + Math.round((Date.now() - t0) / 1000) + " s, " + setSongsUnread().length + " left");
+        }
+    }
+
     // Every set laid against the form, on asking: the lyrics of the sets'
-    // songs read first where not read yet, from the stored details and, for
-    // a few, from Mureka. The sets that look like the form, likeliest first,
-    // each with why, and a name for a new set. Tells how far it has come
-    const CREATE_MATCH_FETCH_MAX = 40;
+    // songs read first where not read yet, from the stored details, and one
+    // song from Mureka for each set nothing is known of. Only for a few
+    // seconds, the rest is read in the background and there the next time.
+    // The sets that look like the form, likeliest first, each with why, and
+    // a name for a new set. Tells how far it has come
+    const CREATE_MATCH_STORED_MS = 3000;
+    const CREATE_MATCH_ASKED_MS = 8000;
     const CREATE_MATCH_MIN = 0.3;
     const CREATE_MATCH_SHOWN = 10;
 
@@ -82383,45 +82713,48 @@
 
         const d = loadCreateDraft();
         const tell = typeof progress === "function" ? progress : function () {};
-        const songs = [];
-
-        songSets.forEach(function (set) {
-
-            for (const m of setSongs(set.id)) {
-                songs.push(m);
-            }
-        });
 
         // The lyrics, only when the form has lyrics to lay against them
         const wantLyrics = d.kind === "song" && d.lyrics.trim().length > 0;
-        let fetched = 0;
+        const t0 = Date.now();
+        let unread = 0;
 
         if (wantLyrics) {
 
-            const missing = songs.filter(function (m) {
-                return !lyricPrints.has(String(m.song_id)) && lyricLengths.get(String(m.song_id)) !== 0 && !isPendingSong(m);
+            await withinTime(loadLyricPrints(), CREATE_MATCH_STORED_MS);
+
+            const missing = setSongsUnread();
+            let done = 0;
+
+            const step = function () {
+
+                done += 1;
+
+                if (done % 10 === 0) {
+                    tell("Reading the lyrics of the sets' songs, " + Math.min(done, missing.length) + " of " + missing.length);
+                }
+            };
+
+            await someAtOnce(missing, LYRICS_AT_ONCE, Date.now() + CREATE_MATCH_STORED_MS, async function (m) {
+
+                await readStoredLyrics(m);
+                step();
             });
 
-            for (let i = 0; i < missing.length; i++) {
+            const ask = oneOfEachSet(setSongsUnread());
 
-                const m = missing[i];
+            if (ask.length > 0 && !offlineMode()) {
 
-                if (i % 10 === 0) {
-                    tell("Reading the lyrics of the sets' songs, " + i + " of " + missing.length);
-                }
-
-                let entry = await loadDetailFromStore(m.song_id);
-
-                if (!entry && fetched < CREATE_MATCH_FETCH_MAX && !offlineMode()) {
-
-                    fetched += 1;
-                    entry = await fetchDetail(m);
-                }
-
-                if (entry && entry.lyrics) {
-                    noteLyricPrint(m.song_id, entry.lyrics);
-                }
+                tell("Asking Mureka for the lyrics of " + ask.length + (ask.length === 1 ? " set" : " sets"));
+                await someAtOnce(ask, LYRICS_ASKED_AT_ONCE, Date.now() + CREATE_MATCH_ASKED_MS, askLyrics);
             }
+
+            unread = setSongsUnread().length;
+            dbgLog("Create", "matching sets: " + missing.length + " songs' lyrics to read, " + unread + " left after "
+                + (Date.now() - t0) + " ms");
+
+            // The others for the next time
+            readLyricsAhead();
         }
 
         tell("Laying the form against " + songSets.size + (songSets.size === 1 ? " set" : " sets"));
@@ -82521,7 +82854,7 @@
         // a new set
         const best = found.length > 0 && found[0].score >= CREATE_MATCH_BEST ? found[0].id : "new";
 
-        return { sets: found.slice(0, CREATE_MATCH_SHOWN), name: createNewSetName(d), looked: songSets.size, fetched: fetched, best: best };
+        return { sets: found.slice(0, CREATE_MATCH_SHOWN), name: createNewSetName(d), looked: songSets.size, unread: unread, best: best };
     }
 
     // A name for a new set from the form: the title without a version mark
@@ -82572,6 +82905,10 @@
         }
 
         return out;
+    }
+
+    function createUnreadText(n) {
+        return "The lyrics of " + n + (n === 1 ? " song in the sets are" : " songs in the sets are") + " not read yet. They are read in the background, look again in a while for a surer answer.";
     }
 
     // The matching sets on the device's own form, in a list to choose from,
@@ -82630,6 +82967,15 @@
                 none.textContent = r.looked === 0 ? "There are no sets yet." : "None of the " + r.looked + " sets looks like what the form makes.";
                 none.style.cssText = "font-size:12px;color:#888;line-height:1.5;padding:4px 2px";
                 pick.list.appendChild(none);
+            }
+
+            if (r.unread > 0) {
+
+                const more = document.createElement("div");
+
+                more.textContent = createUnreadText(r.unread);
+                more.style.cssText = "font-size:12px;color:#888;line-height:1.5;padding:4px 2px";
+                pick.list.appendChild(more);
             }
         } catch (e) {
             pick.empty("The sets could not be looked through, " + errText(e));
@@ -83242,6 +83588,7 @@
         paintCreateCredits(false);
         refreshCredits(false);
         refreshCreateModels();
+        setTimeout(readLyricsAhead, 1500);
         publishHostSoon();
     }
 
@@ -86716,7 +87063,7 @@
         } else if (op === "matchSets") {
 
             createMatchSets().then(function (r) {
-                reply({ ok: true, list: r.sets, name: r.name, looked: r.looked, best: r.best });
+                reply({ ok: true, list: r.sets, name: r.name, looked: r.looked, best: r.best, unread: r.unread > 0 ? createUnreadText(r.unread) : "" });
             }, failed);
         } else if (op === "state") {
             reply({ ok: true, state: hostCreateState() });
@@ -132193,6 +132540,16 @@
                 none.className = "plRowCount";
                 none.textContent = r.looked === 0 ? "There are no sets yet." : "None of the " + r.looked + " sets looks like what the form makes.";
                 rows.appendChild(none);
+            }
+
+            // Not all lyrics were read in time, said by the phone
+            if (r.unread) {
+
+                const more = document.createElement("div");
+
+                more.className = "plRowCount";
+                more.textContent = String(r.unread);
+                rows.appendChild(more);
             }
         });
     }
