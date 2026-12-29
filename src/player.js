@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.29";
+    const VERSION = "2.1.0.30";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -98069,6 +98069,13 @@
         display: none;
     }
 
+    /* Lit while the music is on an AirPlay speaker, as in the app's header.
+       The other choices are grey, the menu open or not */
+    html.phone #sound:not(.open) #soundAir.on,
+    html.phone #sound.open + #soundNow.lit {
+        color: var(--accent);
+    }
+
     html.phone #sound.open {
         position: absolute;
         top: 100%;
@@ -98084,7 +98091,7 @@
     }
 
     /* The choices leave the button's place while open, so its icon is kept
-       there, in the accent. A tap on it closes them */
+       there, in the color it had. A tap on it closes them */
     html.phone #sound.open + #soundNow {
         grid-row: 1;
         grid-column: 3;
@@ -98093,7 +98100,7 @@
         justify-content: center;
         width: 40px;
         height: 40px;
-        color: var(--accent);
+        color: #aaa;
         cursor: pointer;
     }
 
@@ -126051,6 +126058,7 @@
         const now = $("sound").querySelector("button.on .ico");
 
         $("soundNow").textContent = "";
+        $("soundNow").classList.toggle("lit", $("soundAir").classList.contains("on"));
 
         if (now) {
             $("soundNow").appendChild(now.cloneNode(true));

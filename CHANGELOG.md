@@ -4,6 +4,11 @@
 
 In development.
 
+- **The AirPlay icon stays lit while AirPlay plays.** In the web view on a
+  phone the sound button was grey whatever played, and lit only while its
+  choices were open. It is now lit as long as the music is on an AirPlay
+  speaker, open or closed, as in the app's header, and grey for the other
+  choices. (2.1.0.30)
 - **Find matching sets answers within seconds.** It asked Mureka for the
   lyrics of up to 40 songs one after another, every time. Now it asks for
   one song of each set nothing is known of, several at once, and shows the
