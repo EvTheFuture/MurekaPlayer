@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.33";
+    const VERSION = "2.1.0.34";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -47303,6 +47303,11 @@
     let airPlayEndedAt = 0;
     let airPlayAgain = false;
 
+    // How long that song was, and the one still heard at the speaker after
+    // the next was sent to follow it, so the next one's start is known
+    let airPlayEndedLen = 0;
+    let airPlayLast = null;
+
     // Since when the song here stands still with the speaker still on, and
     // for how long at most, longer when it ended with none after it
     let airPlayStillAt = 0;
@@ -47367,8 +47372,11 @@
                 hostBeepSet(0);
             }
 
-            hostCarAudio = false;
-            hostDual = false;
+            // A browser playing in step goes on so, with the speaker now
+            if (!hostDual) {
+                hostCarAudio = false;
+            }
+
             applyCarAudioVolume();
             airPlaySpeed();
             airPlayTimer = setInterval(airPlayLook, AIR_PLAY_READ_MS);
@@ -47436,6 +47444,7 @@
         // The same song once more: what the app says is of the round before
         // until its place is a new one
         airPlayAgain = follows && url === airPlayUrl;
+        airPlayLast = follows && !airPlayAgain && airPlayEndedLen > 0 ? { url: airPlayUrl, length: airPlayEndedLen } : null;
         airPlayUrl = url;
         airPlayFrom = at;
         airPlayGoing = true;
@@ -47499,13 +47508,36 @@
     function airPlayPlace(raw) {
 
         const p = airPlayPoint;
+
+        // The next song here already and not sent yet: what is told is of
+        // the last one, still heard, and the next begins as that ends
+        if (airPlayUnsent()) {
+
+            const last = p && !p.waiting && p.url === airPlayUrl && Date.now() - airPlayEndedAt < AIR_PLAY_JOIN_MS ? p : null;
+            const left = last ? airPlayEndedLen - last.at - (last.going ? (performance.now() - last.page) / 1000 : 0) : AIR_PLAY_GUESS_S;
+
+            return raw ? -Math.max(0.1, left) : 0;
+        }
+
         let at = airPlayFrom - AIR_PLAY_GUESS_S;
 
-        if (p && p.url === airPlayUrl && !p.waiting) {
-            at = p.at + (p.going ? (performance.now() - p.page) / 1000 : 0);
+        if (p && !p.waiting) {
+
+            const now = p.at + (p.going ? (performance.now() - p.page) / 1000 : 0);
+
+            // The song before still heard, this one begins as it ends
+            if (p.url === airPlayUrl) {
+                at = now;
+            } else if (airPlayLast && p.url === airPlayLast.url) {
+                at = Math.min(airPlayFrom, airPlayFrom - (airPlayLast.length - now));
+            }
         }
 
         return raw ? at : Math.max(airPlayFrom, at);
+    }
+
+    function airPlayUnsent() {
+        return airPlayGoing && !!currentSong && airPlayUrl !== "" && songUrl(currentSong) !== airPlayUrl;
     }
 
     // Whether the song's place is the speaker's to tell
@@ -47566,7 +47598,9 @@
         on("ended", function () {
 
             if (!isPriming()) {
+
                 airPlayEndedAt = Date.now();
+                airPlayEndedLen = isFinite(audio.duration) ? audio.duration : 0;
             }
         });
 
@@ -47705,9 +47739,11 @@
     function hostBeepSet(every) {
 
         const o = every && typeof every === "object" ? every : { every: every, only: false };
-        const n = Number(o.every) || 0;
 
-        hostBeepPattern = o.pattern === true && hostDual;
+        // Beeps come out of the device itself, never at an AirPlay speaker
+        const n = airPlayOn ? 0 : Number(o.every) || 0;
+
+        hostBeepPattern = o.pattern === true && hostDual && !airPlayOn;
         hostBeepEvery = hostBeepPattern ? 1 : BEEP_EVERY.indexOf(n) >= 0 && hostDual ? n : 0;
         hostBeepOnly = hostBeepEvery > 0 && (o.only === true || hostBeepPattern);
 
@@ -48134,11 +48170,11 @@
             // begins there: until it is heard the place stands there
             airPlay: airPlayOn ? airPlayName || "AirPlay" : "",
             airPlayOk: airPlayOffered(),
-            heardFrom: airPlayLeads() ? airPlayFrom : 0,
+            heardFrom: airPlayLeads() && !airPlayUnsent() ? airPlayFrom : 0,
 
             // What Android adds for its way out over that, Bluetooth with
             // the speaker's own delay, and all it tells for it
-            wayOutMs: Math.round(wayOutLag() * 1000),
+            wayOutMs: airPlayOn ? 0 : Math.round(wayOutLag() * 1000),
 
             // The beeps to set the delay by ear, 0 for none
             beepEvery: hostBeepEvery,
@@ -55392,16 +55428,18 @@
             airPlayTold(arg && typeof arg === "object" ? arg : {});
         } else if (cmd === "carAudio") {
 
-            // Heard in a browser or here again, no longer at a speaker
-            if (airPlayOn) {
-                airPlayRead("airPlayAct", JSON.stringify({ what: "off" }));
-            }
-
             // "both" heard in the browser and here at once. From a browser
             // { mode, who, all }: the browser asking, which alone starts
-            // playing, the others staying quiet, unless all
+            // playing, the others staying quiet, unless all. air: quiet in
+            // the browser, the AirPlay speaker playing on
             const o = arg && typeof arg === "object" ? arg : { mode: arg };
             const mode = o.mode;
+
+            // Heard in a browser alone or here again, no longer at an
+            // AirPlay speaker. On both, the speaker plays on
+            if (airPlayOn && mode !== "both" && o.air !== true) {
+                airPlayRead("airPlayAct", JSON.stringify({ what: "off" }));
+            }
 
             hostDual = mode === "both";
             hostCarAudio = hostDual || mode === true || mode === "true" || mode === 1;
@@ -55417,7 +55455,10 @@
                 hostBeepSet(0);
             }
 
-            setStatus(hostDual ? "Music plays in the browser and here, in step" : (hostCarAudio ? "Music plays in the browser" : "Music plays on the Android device"));
+            const at = airPlayOn && (hostDual || !hostCarAudio) ? airPlayName : "";
+
+            setStatus(hostDual ? "Music plays in the browser and " + (at ? "on " + at : "here") + ", in step"
+                : (hostCarAudio ? "Music plays in the browser" : "Music plays on " + (at || "the Android device")));
         } else if (cmd === "syncBeep") {
 
             // Beeps to set the delay of Play on both by ear, see hostBeepSet
@@ -55432,8 +55473,11 @@
             hostBeepSet(0);
             carGoneAt = Date.now();
             applyCarAudioVolume();
-            setStatus("Music plays on the Android device, the browser stopped answering");
-            showToast("The browser stopped answering for " + (Number(arg) || 0) + " s, the music is back on the Android device", false);
+
+            const back = airPlayOn ? airPlayName : "the Android device";
+
+            setStatus("Music plays on " + back + ", the browser stopped answering");
+            showToast("The browser stopped answering for " + (Number(arg) || 0) + " s, the music is " + (airPlayOn ? "only on " : "back on ") + back, false);
         } else if (cmd === "unplugCountdown") {
             noteUnplug(Number(arg));
         } else if (cmd === "network") {
@@ -103613,8 +103657,9 @@
         phoneClockNoted = now;
     }
 
-    // Where the phone's song is now, going by its last word
-    function phonePosition() {
+    // Where the phone's song is now, going by its last word. raw: at an
+    // AirPlay speaker, before the start is heard, how far before it
+    function phonePosition(raw) {
 
         if (!state) {
             return 0;
@@ -103635,7 +103680,7 @@
 
         // At an AirPlay speaker the start is on its way for a while, and
         // until it is heard the place stands where the song begins
-        if (state.airPlay) {
+        if (state.airPlay && raw !== true) {
             p = Math.max(Number(state.heardFrom) || 0, p, 0);
         }
 
@@ -111867,7 +111912,8 @@
 
         // The way set now first and in the accent, starting it here, the
         // other way here next, then the Android device alone
-        $("overlayText").textContent = dual ? "The music is set to play here and on the Android device. Tap to start it here."
+        $("toPhone").textContent = "Play only on " + (atSpeaker ? String(s.airPlay) : "the Android device");
+        $("overlayText").textContent = dual ? "The music is set to play here and on " + (atSpeaker ? String(s.airPlay) : "the Android device") + ". Tap to start it here."
             : "The music is set to play in this browser. Tap to start it here.";
         $("resume").textContent = dual ? "Play here too" : "Play only here";
         $("overlayOther").textContent = dual ? "Play only here" : "Play here too";
@@ -113823,11 +113869,11 @@
 
     // The phone's speaker now, as the key of its delay and in words
     function dualSpeaker(s) {
-        return s && s.btOut ? "bt:" + String(s.btName || "") : "phone";
+        return s && s.airPlay ? "air:" + String(s.airPlay) : s && s.btOut ? "bt:" + String(s.btName || "") : "phone";
     }
 
     function dualSpeakerName(s) {
-        return s && s.btOut ? (s.btName ? String(s.btName) : "Bluetooth") : "The Android device's own speaker";
+        return s && s.airPlay ? String(s.airPlay) : s && s.btOut ? (s.btName ? String(s.btName) : "Bluetooth") : "The Android device's own speaker";
     }
 
     // The delay of the speaker playing now taken up, as the phone moves to
@@ -114231,9 +114277,72 @@
         }
     }
 
+    // In step with an AirPlay speaker: the start of a song, or of a move in
+    // it, is on its way there for a second or more, and this browser waits
+    // for it. In seconds, 0 or less once it is heard
+    function dualWait() {
+
+        const s = state;
+
+        return s && s.dual && s.airPlay && s.playing ? (Number(s.heardFrom) || 0) - phonePosition(true) : 0;
+    }
+
+    // The end of the last song still heard at the speaker, and here in step
+    // with it, while the app is at the next one already
+    const DUAL_LAST_S = 6;
+
+    function dualPlaysOut(s) {
+
+        return !!(s.dual && s.airPlay && s.playing && audio.dataset.src && audio.dataset.src !== s.src && !audio.paused
+            && !audio.ended && audio.duration - audio.currentTime < DUAL_LAST_S && dualWait() > 0);
+    }
+
+    // Still and at its start until the speaker is there, then playing.
+    // True while it waits
+    function dualHold() {
+
+        if (dualWait() > 0.02) {
+
+            const from = Number(state.heardFrom) || 0;
+
+            if (!audio.paused) {
+                audio.pause();
+            }
+
+            if (audio.readyState > 0 && !audio.seeking && Math.abs(audio.currentTime - from) > 0.05) {
+                audio.currentTime = from;
+            }
+
+            return true;
+        }
+
+        if (state && state.dual && state.airPlay && state.playing && audio.paused && audio.dataset.src === state.src) {
+
+            // Late, into the song where the speaker is
+            const place = dualOffset === null ? phonePosition() : dualTarget();
+
+            if (audio.readyState > 0 && place - audio.currentTime > 0.1) {
+                audio.currentTime = place + 0.05;
+            }
+
+            startHere();
+        }
+
+        return false;
+    }
+
     function dualStep() {
 
         dualMsSync();
+
+        // Not while the last song plays out here
+        if (state && state.airPlay && audio.dataset.src === state.src && dualHold()) {
+
+            dualErr = null;
+            dualSettle = 0;
+            return;
+        }
+
         dualWire();
         webBeepStep();
         dualSongNote();
@@ -114371,11 +114480,47 @@
         }
     }
 
+    // When the music was last asked to play here, until the app has it
+    let askedHereAt = 0;
+    const ASKED_HERE_MS = 6000;
+
+    // The song started here. Refused without a tap, as Safari may, the page
+    // asks for one instead of staying silent
+    function startHere() {
+
+        const src = audio.dataset.src;
+
+        audio.play().catch(function (e) {
+
+            if (!e || e.name !== "NotAllowedError" || audio.dataset.src !== src || !unlocked || !state || !state.carAudio) {
+                return;
+            }
+
+            dbgLog("Audio", "the browser wants a tap to start the music here");
+            unlocked = false;
+            autoTried = true;
+            overlayAway = false;
+            render();
+        });
+    }
+
     // With the sound here, this element follows the phone, which stays in
     // charge of the queue and plays along nearly silent
     function syncAudio() {
 
         const s = state;
+
+        // Asked for here a moment ago, and the app's word is from before
+        // it got that: the song just started within the tap is left alone.
+        // Let go of, Safari could refuse to start it again without a tap
+        if (s && !s.carAudio && unlocked && !localMute && Date.now() - askedHereAt < ASKED_HERE_MS) {
+
+            if (s.src && audio.dataset.src === s.src && audio.readyState > 0 && Math.abs(audio.currentTime - phonePosition()) > 1.2) {
+                audio.currentTime = phonePosition();
+            }
+
+            return;
+        }
 
         if (!s || !s.carAudio || !unlocked || localMute) {
 
@@ -114386,6 +114531,12 @@
             }
 
             releaseAudio();
+            return;
+        }
+
+        askedHereAt = 0;
+
+        if (dualPlaysOut(s)) {
             return;
         }
 
@@ -114450,10 +114601,12 @@
 
         applyWebVolume();
 
-        if (s.playing && audio.paused) {
-
-            audio.play().catch(function () {
-            });
+        if (dualWait() > 0.02) {
+            dualHold();
+        } else if (s.playing && audio.paused && s.dual && s.airPlay) {
+            dualHold();
+        } else if (s.playing && audio.paused) {
+            startHere();
         } else if (!s.playing && !audio.paused) {
             audio.pause();
         }
@@ -114496,6 +114649,11 @@
 
         if (phoneFrozen() && state && audio.dataset.src === state.src) {
             send("next", { by: "end" });
+        }
+
+        // Played out in step with an AirPlay speaker, the next one now
+        if (state && state.dual && state.airPlay) {
+            syncAudio();
         }
     });
 
@@ -118881,7 +119039,7 @@
     function volTargets() {
 
         if (!state || !state.carAudio) {
-            return [{ key: "phone", kind: "phone", name: "The Android device" }];
+            return [{ key: "phone", kind: "phone", name: state && state.airPlay ? String(state.airPlay) : "The Android device" }];
         }
 
         const list = otherPlayers();
@@ -118893,7 +119051,7 @@
 
         // Heard on the phone too, its volume last
         if (state.dual === true) {
-            list.push({ key: "phone", kind: "phone", name: "The Android device" });
+            list.push({ key: "phone", kind: "phone", name: state.airPlay ? String(state.airPlay) : "The Android device" });
         }
 
         return list;
@@ -126882,6 +127040,7 @@
 
             setLocalMute(false);
             unlockAudio();
+            askedHereAt = Date.now();
             send("carAudio", { mode: both ? "both" : true, who: clientId, all: all === true });
 
             if (all) {
@@ -126893,12 +127052,16 @@
         const only = picked ? picked === "only" : !!state && state.carAudio && !state.dual;
         const both = picked ? picked === "both" : !!state && state.dual === true;
         const many = !!state && Number(state.clients) > 1;
+
+        // What plays the music besides, an AirPlay speaker or the device
+        const air = state && state.airPlay ? String(state.airPlay) : "";
+        const other = air || "The Android device";
         const rows = [
-            { label: "Play only here", sub: "The Android device goes quiet", cls: only ? "inset" : "", tick: only ? undefined : false,
+            { label: "Play only here", sub: other + " goes quiet", cls: only ? "inset" : "", tick: only ? undefined : false,
                 fn: function () {
                     go(false);
                 } },
-            { label: "Play here too", sub: "The Android device plays on, in step", cls: both ? "inset" : "", tick: both ? undefined : false,
+            { label: "Play here too", sub: other + " plays on, in step", cls: both ? "inset" : "", tick: both ? undefined : false,
                 fn: function () {
                     go(true);
                 } },
@@ -126913,10 +127076,22 @@
         // until asked there, or all at once from here
         if (many) {
 
-            rows.splice(2, 0, { label: "Play everywhere", sub: "Every connected browser, " + (only ? "the Android device quiet" : "and the Android device, in step"),
+            rows.splice(2, 0, { label: "Play everywhere", sub: "Every connected browser, " + (only ? "the Android device quiet" : "and " + (air || "the Android device") + ", in step"),
                 tick: false, fn: function () {
                     go(!only, true);
                 } });
+        }
+
+        // Back to the speaker alone, which plays on
+        if (air && state.carAudio) {
+
+            rows.splice(rows.length - 1, 0, { label: "Only on " + air, sub: "This browser goes quiet", tick: false, fn: function () {
+
+                dualStop();
+                audio.pause();
+                send("carAudio", { mode: false, air: true });
+                closeSongMenu();
+            } });
         }
 
         openChoice("Music in this browser", rows);
@@ -127219,7 +127394,7 @@
         $("titleRow").style.display = "none";
         $("menuStars").style.display = "none";
         menuLook("choice");
-        choiceText("How much later this browser plays than the Android device, both heard at once. Listen where both are heard and move it until they sound as one: a double beat or an echo means it is off. Less is earlier.");
+        choiceText("How much later this browser plays than " + (state && state.airPlay ? String(state.airPlay) : "the Android device") + ", both heard at once. Listen where both are heard and move it until they sound as one: a double beat or an echo means it is off. Less is earlier.");
         col.className = "mp-ui-ch-col dualDelay";
         row.className = "dualDelayRow";
         shown.className = "dualDelayNow";
@@ -127397,15 +127572,29 @@
             setDualMs(0);
             paint();
         }, true));
-        col.appendChild(beepHead);
-        col.appendChild(beeps);
-        col.appendChild(beepOnly.el);
-        col.appendChild(tones);
+
+        // Beeps come out of the device itself, so at an AirPlay speaker it
+        // is set by the music alone
+        const air = !!(state && state.airPlay);
+
+        if (!air) {
+
+            col.appendChild(beepHead);
+            col.appendChild(beeps);
+            col.appendChild(beepOnly.el);
+            col.appendChild(tones);
+        }
+
         col.appendChild(vols);
-        col.appendChild(uiBtn("Measure with a microphone", function () {
-            openDualCal();
-        }, true));
-        col.appendChild(told);
+
+        if (!air) {
+
+            col.appendChild(uiBtn("Measure with a microphone", function () {
+                openDualCal();
+            }, true));
+            col.appendChild(told);
+        }
+
         col.appendChild(engine);
 
         // Over http, the way to https, which a browser needs before it
@@ -128450,7 +128639,7 @@
 
         dualStop();
         audio.pause();
-        send("carAudio", false);
+        send("carAudio", state && state.airPlay ? { mode: false, air: true } : false);
     });
 
     // The other way of playing here: on both when only here, only here
@@ -128460,6 +128649,7 @@
         const both = !(state && state.dual === true);
 
         unlockAudio();
+        askedHereAt = Date.now();
         send("carAudio", { mode: both ? "both" : true, who: clientId });
         render();
     });

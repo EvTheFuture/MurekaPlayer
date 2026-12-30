@@ -4,6 +4,13 @@
 
 In development.
 
+- **Play here too keeps AirPlay.** With the music on an AirPlay speaker,
+  Play here too in the web view turned AirPlay off, and the Android device
+  played out loud itself. The speaker now plays on and the browser with it,
+  in step with what is heard there, also as a song changes and after a move
+  in it. Only on, and the speaker's name, makes the browser quiet again, and
+  the delay is kept for each speaker. A browser that refuses to start the
+  music without a tap now asks for one instead of staying silent. (2.1.0.34)
 - **A speaker's settings scroll and close in the web view.** The dialog lay
   inside the page that scrolls, so on an iPhone it was cut off at the page's
   edges, its close button scrolled away, and a finger on it mostly moved the
