@@ -4,6 +4,11 @@
 
 In development.
 
+- **The number of volume steps is set for each speaker.** With More volume
+  steps on, Steps in all is on each speaker's page under Sound, Speakers.
+  The number set before is now the default's, for every speaker without one
+  of its own. An AirPlay speaker has Volume steps under Set up, 10 to 100
+  presses from silence to full volume, 50 as before. (2.1.0.32)
 - **Clear the search in the web view on a phone.** The search field has a
   clear button at its right end while there is text in it, as in the mobile
   player. Find by title, for a song to remix in Create, has one too.

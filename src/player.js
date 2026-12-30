@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.31";
+    const VERSION = "2.1.0.32";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -16434,7 +16434,8 @@
                     gaps: cleanGaps(d.gaps),
                     delayMs: cleanDelayMs(d.delayMs),
                     lowDb: cleanLowDb(d.lowDb),
-                    lowSteps: cleanLowSteps(d.lowSteps)
+                    lowSteps: cleanLowSteps(d.lowSteps),
+                    levels: cleanLevels(d.levels)
                 };
             }
         }
@@ -19246,9 +19247,10 @@
     // file and run make embed, never the lines up to END SHARED airplay
     // The AirPlay speakers as the player and the web view both show them:
     // each with its place on the network and what it is doing, a button to
-    // play there or stop, and under Set up its delays. Below, a speaker
-    // added by its address. Shared by the player and the web view's page,
-    // src/shared/airplay.js, inlined into both by embed-webview.sh
+    // play there or stop, and under Set up its volume steps and delays.
+    // Below, a speaker added by its address. Shared by the player and the
+    // web view's page, src/shared/airplay.js, inlined into both by
+    // embed-webview.sh
     //
     // box: the element to fill. host: { view(), the speakers read as a
     // promise, act(o), something done with one, answering the same }.
@@ -19257,6 +19259,7 @@
     const AP_DELAYS = [500, 1000, 1500, 2000, 2500];
     const AP_LATE_STEP = 50;
     const AP_LATE_MOST = 5000;
+    const AP_STEPS = [10, 15, 20, 25, 30, 40, 50, 75, 100];
     const AP_CSS = ""
         + ".mp-ap{display:flex;flex-direction:column;gap:6px;text-align:left}"
         + ".mp-ap-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;"
@@ -19474,7 +19477,7 @@
             return el;
         }
 
-        // A speaker's delays, and forgetting it
+        // A speaker's volume steps and delays, and forgetting it
         function more(s) {
 
             const el = document.createElement("div");
@@ -19485,6 +19488,9 @@
             const delayName = document.createElement("span");
             const pick = document.createElement("select");
             const why = document.createElement("div");
+            const steps = document.createElement("div");
+            const stepsName = document.createElement("span");
+            const count = document.createElement("select");
             const move = function (by) {
 
                 const to = Math.max(0, Math.min(AP_LATE_MOST, (Number(s.late) || 0) + by));
@@ -19528,9 +19534,37 @@
             });
             delay.appendChild(delayName);
             delay.appendChild(pick);
-            why.textContent = "Extra delay moves the waveform and the lyrics later, to where the sound is. Snapcast adds its own buffer, 1000 ms unless changed there. "
+            steps.className = "mp-ap-line";
+            stepsName.textContent = "Volume steps";
+            count.setAttribute("aria-label", "Volume steps");
+
+            for (const n of AP_STEPS.concat(AP_STEPS.indexOf(s.steps) < 0 && s.steps > 0 ? [s.steps] : [])) {
+
+                const o = document.createElement("option");
+
+                o.value = String(n);
+                o.textContent = String(n);
+                count.appendChild(o);
+            }
+
+            count.value = String(s.steps);
+            count.addEventListener("change", function () {
+
+                count.blur();
+                act({ what: "set", key: s.key, steps: Number(count.value) });
+            });
+            steps.appendChild(stepsName);
+            steps.appendChild(count);
+
+            why.textContent = "Volume steps is how many presses of a volume button it takes from silence to full volume. Extra delay moves the waveform and the lyrics later, to where the sound is. Snapcast adds its own buffer, 1000 ms unless changed there. "
                 + "Sent ahead is how long the sound is on its way: longer survives a worse network, shorter answers Play and a skip sooner. "
                 + "Snapcast needs 1.5 s or more to have lost sound sent again.";
+
+            // An app from before has no such number
+            if (s.steps > 0) {
+                el.appendChild(steps);
+            }
+
             el.appendChild(late);
             el.appendChild(delay);
             el.appendChild(why);
@@ -21917,9 +21951,17 @@
         return isFinite(n) && n > 0 ? Math.max(5, Math.min(100, n)) : 0;
     }
 
-    // How many steps More volume steps has in all, from Android's own
-    // number to 100, 100 unless set. Below Android's number it is taken as
-    // that, see the app
+    // The number of steps in all set for a speaker, 0 for the default's
+    function cleanLevels(v) {
+
+        const n = Math.round(Number(v));
+
+        return isFinite(n) && n >= 2 ? Math.min(100, n) : 0;
+    }
+
+    // How many steps More volume steps has in all where the speaker has no
+    // number of its own, from Android's own number to 100, 100 unless set.
+    // Below Android's number it is taken as that, see the app
     function volLevelsSetting(v) {
 
         const n = Math.round(Number(v));
@@ -21928,8 +21970,11 @@
     }
 
     // The number of More volume steps, as a slider from Android's own
-    // number of steps to 100, the web view drawing its own
-    function volLevelsRow() {
+    // number of steps to 100, the web view drawing its own. The default's
+    // without get and set. A speaker's has the default's at the left end,
+    // one below Android's number, and get and set read and keep its own,
+    // 0 for the default's
+    function volLevelsRow(get, set) {
 
         const row = document.createElement("div");
         const name = document.createElement("span");
@@ -21941,33 +21986,65 @@
 
             return isFinite(max) && max >= 2 && max <= 100 ? max : 15;
         };
+        const byDefault = function () {
+            return Math.max(least(), volLevelsSetting(settings.volLevels));
+        };
+        const own = function () {
+
+            const n = get ? cleanLevels(get()) : byDefault();
+
+            return n > 0 ? Math.max(least(), n) : 0;
+        };
         const show = function () {
-            shown.textContent = String(Math.max(least(), volLevelsSetting(settings.volLevels)));
+
+            shown.textContent = own() > 0 ? String(own()) : "Default, " + byDefault();
+
+            // The web view's words for the left end, as it is dragged there
+            if (get) {
+                row.dataset.hostLeast = "Default, " + byDefault();
+            }
+        };
+        const place = function () {
+
+            slider.min = String(get ? least() - 1 : least());
+            slider.value = String(own() > 0 ? own() : least() - 1);
         };
         const take = function (keep) {
 
-            settings.volLevels = volLevelsSetting(slider.value);
+            const n = Number(slider.value);
+
+            if (get) {
+                set(n >= least() ? cleanLevels(n) : 0);
+            } else {
+                settings.volLevels = volLevelsSetting(n);
+            }
+
             show();
 
             if (keep) {
 
                 saveSettings();
                 pushStepSizes();
+
+                // The speakers without a number of their own show this one
+                if (!get) {
+                    settingsRefreshers.forEach(function (fn) {
+                        fn();
+                    });
+                }
             }
         };
 
         row.dataset.hostSlider = "1";
         row.classList.add("mp-mid10");
-        name.textContent = "Steps";
+        name.textContent = "Steps in all";
         name.style.cssText = "flex:0 1 auto;min-width:0";
         slider.type = "range";
-        slider.min = String(least());
         slider.max = "100";
         slider.step = "1";
-        slider.value = String(Math.max(least(), volLevelsSetting(settings.volLevels)));
-        slider.setAttribute("aria-label", "More volume steps, how many in all");
+        slider.setAttribute("aria-label", "Volume steps in all");
         slider.style.cssText = "flex:1;min-width:0;accent-color:" + ACCENT;
-        shown.style.cssText = "flex:0 0 3.5em;text-align:right;font-variant-numeric:tabular-nums";
+        shown.style.cssText = "flex:0 0 " + (get ? "6.5em" : "3.5em") + ";text-align:right;font-variant-numeric:tabular-nums";
         slider.addEventListener("input", function () {
             take(false);
         });
@@ -21976,14 +22053,13 @@
         });
         settingsRefreshers.push(function () {
 
-            slider.min = String(least());
-
             if (document.activeElement !== slider) {
-                slider.value = String(Math.max(least(), volLevelsSetting(settings.volLevels)));
+                place();
             }
 
             show();
         });
+        place();
         show();
         row.appendChild(name);
         row.appendChild(slider);
@@ -22008,8 +22084,13 @@
         const delays = {};
         const lows = {};
         const lowSteps = {};
+        const levels = {};
 
         for (const a of Object.keys(s.devices)) {
+
+            if (cleanLevels(s.devices[a].levels) > 0) {
+                levels[a] = cleanLevels(s.devices[a].levels);
+            }
 
             if (s.devices[a].stepDb > 0) {
                 devices[a] = s.devices[a].stepDb;
@@ -22051,7 +22132,8 @@
                 fallbackLow: s.fallback.lowDb || 0,
                 lowSteps: lowSteps,
                 fallbackLowSteps: s.fallback.lowSteps > 0 ? s.fallback.lowSteps - 1 : 0,
-                levels: volLevelsSetting(settings.volLevels)
+                levels: volLevelsSetting(settings.volLevels),
+                levelsBy: levels
             }));
         } catch (e) {
             dbgLog("Sound", "volume step sizes not taken: " + errText(e));
@@ -50955,6 +51037,7 @@
                     off: el.dataset.hostOff === "1",
                     warn: el.dataset.hostWarn === "1",
                     live: el.dataset.hostLive || "",
+                    least: el.dataset.hostLeast || "",
                     shown: hostText(el.children[el.children.length - 1])
                 });
             }
@@ -68195,7 +68278,6 @@
                     fineAsk("on", v);
                     window.MurekaHost.fineVolume(v ? "1" : "0");
                 }));
-                soundBox.appendChild(volLevelsRow());
                 soundBox.appendChild(makeBoolRow("Volume buttons move them a step at a time", function () {
                     return fineAsked("buttons");
                 }, function (v) {
@@ -68203,7 +68285,7 @@
                     fineAsk("buttons", v);
                     window.MurekaHost.volumeButtons(v ? "1" : "0");
                 }));
-                soundBox.appendChild(makeHint("More volume steps puts more steps in place of Android's few media volume steps, the player's own sound evening out between them. Steps sets how many in all, from as many as Android's own, where the steps above its first are Android's alone, to 100. Each is about the same dB louder, so a gap between two of Android's steps has as many as its dB holds, a 6 dB gap twice as many as a 3 dB one, by the speaker's volume steps, trained or set by hand, else Android's own curve. Under Android's first step, the steps set for the speaker. With the volume buttons on as well, they move it a step at a time, with the app on screen and, while its music plays, outside it too, where Android shows its own slider."));
+                soundBox.appendChild(makeHint("More volume steps puts more steps in place of Android's few media volume steps, the player's own sound evening out between them. How many is set for each speaker, under Speakers below, Steps in all. With the volume buttons on as well, they move it a step at a time, with the app on screen and, while its music plays, outside it too, where Android shows its own slider."));
 
                 // Android's warning before loud music, confirmed for it
                 // through the hotspot helper, so the car can turn it up
@@ -68611,6 +68693,14 @@
                     + "Train by ear finds them while it plays, one step against the step below. Edit by hand takes them typed in, a step left empty drawn from those set around it, "
                     + "and step 1 against the lowest level above silence. Without any, the step size counts for every step."
                     + (phone ? "" : " A speaker without either takes the default volume steps.")));
+                into.appendChild(volLevelsRow(phone ? null : function () {
+                    return get("levels");
+                }, function (v) {
+                    set("levels", v);
+                }));
+                into.appendChild(makeHint("How many steps there are up to full volume, not counting those under Android's first step, from as many as Android's own to 100. "
+                    + "A bigger gap between two of Android's steps gets more of them, and the quiet end more than the loud."
+                    + (phone ? " Also for every speaker without a number of its own." : " At the left end, as many as the default.")));
                 into.appendChild(size);
                 into.appendChild(said);
                 into.appendChild(buttons);
@@ -106263,9 +106353,10 @@
     // file and run make embed, never the lines up to END SHARED airplay
     // The AirPlay speakers as the player and the web view both show them:
     // each with its place on the network and what it is doing, a button to
-    // play there or stop, and under Set up its delays. Below, a speaker
-    // added by its address. Shared by the player and the web view's page,
-    // src/shared/airplay.js, inlined into both by embed-webview.sh
+    // play there or stop, and under Set up its volume steps and delays.
+    // Below, a speaker added by its address. Shared by the player and the
+    // web view's page, src/shared/airplay.js, inlined into both by
+    // embed-webview.sh
     //
     // box: the element to fill. host: { view(), the speakers read as a
     // promise, act(o), something done with one, answering the same }.
@@ -106274,6 +106365,7 @@
     const AP_DELAYS = [500, 1000, 1500, 2000, 2500];
     const AP_LATE_STEP = 50;
     const AP_LATE_MOST = 5000;
+    const AP_STEPS = [10, 15, 20, 25, 30, 40, 50, 75, 100];
     const AP_CSS = ""
         + ".mp-ap{display:flex;flex-direction:column;gap:6px;text-align:left}"
         + ".mp-ap-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;"
@@ -106491,7 +106583,7 @@
             return el;
         }
 
-        // A speaker's delays, and forgetting it
+        // A speaker's volume steps and delays, and forgetting it
         function more(s) {
 
             const el = document.createElement("div");
@@ -106502,6 +106594,9 @@
             const delayName = document.createElement("span");
             const pick = document.createElement("select");
             const why = document.createElement("div");
+            const steps = document.createElement("div");
+            const stepsName = document.createElement("span");
+            const count = document.createElement("select");
             const move = function (by) {
 
                 const to = Math.max(0, Math.min(AP_LATE_MOST, (Number(s.late) || 0) + by));
@@ -106545,9 +106640,37 @@
             });
             delay.appendChild(delayName);
             delay.appendChild(pick);
-            why.textContent = "Extra delay moves the waveform and the lyrics later, to where the sound is. Snapcast adds its own buffer, 1000 ms unless changed there. "
+            steps.className = "mp-ap-line";
+            stepsName.textContent = "Volume steps";
+            count.setAttribute("aria-label", "Volume steps");
+
+            for (const n of AP_STEPS.concat(AP_STEPS.indexOf(s.steps) < 0 && s.steps > 0 ? [s.steps] : [])) {
+
+                const o = document.createElement("option");
+
+                o.value = String(n);
+                o.textContent = String(n);
+                count.appendChild(o);
+            }
+
+            count.value = String(s.steps);
+            count.addEventListener("change", function () {
+
+                count.blur();
+                act({ what: "set", key: s.key, steps: Number(count.value) });
+            });
+            steps.appendChild(stepsName);
+            steps.appendChild(count);
+
+            why.textContent = "Volume steps is how many presses of a volume button it takes from silence to full volume. Extra delay moves the waveform and the lyrics later, to where the sound is. Snapcast adds its own buffer, 1000 ms unless changed there. "
                 + "Sent ahead is how long the sound is on its way: longer survives a worse network, shorter answers Play and a skip sooner. "
                 + "Snapcast needs 1.5 s or more to have lost sound sent again.";
+
+            // An app from before has no such number
+            if (s.steps > 0) {
+                el.appendChild(steps);
+            }
+
             el.appendChild(late);
             el.appendChild(delay);
             el.appendChild(why);
@@ -120964,6 +121087,11 @@
         const words = function () {
 
             const v = Number(slider.value) || 0;
+
+            // The left end has a word of its own, the default's say
+            if (node.least && v <= Number(node.min)) {
+                return node.least;
+            }
 
             // A slider with a unit of its own, off at the left end when so
             if (node.unit) {

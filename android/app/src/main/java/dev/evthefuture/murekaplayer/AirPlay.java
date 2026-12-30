@@ -80,8 +80,11 @@ final class AirPlay {
     private static final int SNAPCAST_LATE_MS = 1000;
     private static final int LATE_MAX_MS = 5000;
 
-    // What a press of a volume button moves, in percent
-    static final int VOLUME_STEP = 2;
+    // How many presses of a volume button it takes from silence to full,
+    // for a speaker without a number of its own
+    private static final int STEPS = 50;
+    private static final int STEPS_MIN = 5;
+    private static final int STEPS_MAX = 100;
 
     // A speaker known by its key: found on the network, or typed
     private static final class Speaker {
@@ -93,6 +96,7 @@ final class AirPlay {
         int delay = DELAY_MS;
         int late;
         float volume = 50;
+        int steps = STEPS;
         boolean typed;
         boolean used;
 
@@ -117,6 +121,7 @@ final class AirPlay {
     private static String trouble = "";
     private static volatile AirPlayOut out;
     private static volatile float level = -1;
+    private static volatile int steps = STEPS;
     private static long[] lastCounts = new long[3];
 
     private static final Runnable TICK = AirPlay::tick;
@@ -161,6 +166,7 @@ final class AirPlay {
                     s.delay = between(o.optInt("delay", DELAY_MS), DELAY_MIN_MS, DELAY_MAX_MS);
                     s.late = between(o.optInt("late", 0), 0, LATE_MAX_MS);
                     s.volume = between(o.optInt("volume", 50), 0, 100);
+                    s.steps = between(o.optInt("steps", STEPS), STEPS_MIN, STEPS_MAX);
                     s.typed = o.optBoolean("typed", false);
                     s.used = true;
                     SPEAKERS.put(s.key, s);
@@ -201,6 +207,7 @@ final class AirPlay {
                 o.put("delay", s.delay);
                 o.put("late", s.late);
                 o.put("volume", Math.round(s.volume));
+                o.put("steps", s.steps);
                 o.put("typed", s.typed);
                 all.put(o);
             }
@@ -246,6 +253,7 @@ final class AirPlay {
                     one.put("on", s == chosen && out != null);
                     one.put("delay", s.delay);
                     one.put("late", s.late);
+                    one.put("steps", s.steps);
                     one.put("typed", s.typed);
                     one.put("kept", s.used || s.typed);
                     one.put("found", s.found);
@@ -483,6 +491,7 @@ final class AirPlay {
 
                 out = made;
                 level = s.volume;
+                steps = s.steps;
                 s.used = true;
                 keep();
             }
@@ -622,7 +631,7 @@ final class AirPlay {
     }
 
     // A speaker's delay, taken at the next connection, and how much later
-    // than told it is heard, taken at once
+    // than told it is heard and its volume steps, taken at once
     private static void set(String key, JSONObject a) {
 
         boolean again = false;
@@ -637,6 +646,15 @@ final class AirPlay {
 
             if (a.has("late")) {
                 s.late = between(a.optInt("late", 0), 0, LATE_MAX_MS);
+            }
+
+            if (a.has("steps")) {
+
+                s.steps = between(a.optInt("steps", STEPS), STEPS_MIN, STEPS_MAX);
+
+                if (s == chosen) {
+                    steps = s.steps;
+                }
             }
 
             if (a.has("delay")) {
@@ -657,6 +675,8 @@ final class AirPlay {
 
         if (again) {
             use(key);
+        } else {
+            shown();
         }
     }
 
@@ -689,7 +709,27 @@ final class AirPlay {
 
     // A press of a volume button
     static boolean nudge(int dir) {
-        return volume(volume() + VOLUME_STEP * dir);
+        return volume(next(volume(), dir));
+    }
+
+    // The level one of the speaker's steps up or down, in whole percents.
+    // Between two steps, where a slider left it, on to the nearest that way
+    static int next(float pct, int dir) {
+        return next(pct, dir, steps);
+    }
+
+    static int next(float pct, int dir, int count) {
+
+        int k = Math.round(pct * count / 100f);
+
+        // On the step, or as near as whole percents come
+        if (Math.round(100f * k / count) == Math.round(pct)) {
+            k += dir;
+        } else {
+            k = dir > 0 ? (int) Math.ceil(pct * count / 100f) : (int) Math.floor(pct * count / 100f);
+        }
+
+        return Math.round(100f * between(k, 0, count) / count);
     }
 
     // The player plays a song from a place, as JSON

@@ -410,8 +410,8 @@ final class Hub {
                 o.put("volMax", 100);
                 o.put("volFine", Math.round(volAirPlay));
                 o.put("volButtons", true);
-                o.put("volUp", Math.min(100, Math.round(volAirPlay) + AirPlay.VOLUME_STEP));
-                o.put("volDown", Math.max(0, Math.round(volAirPlay) - AirPlay.VOLUME_STEP));
+                o.put("volUp", AirPlay.next(volAirPlay, 1));
+                o.put("volDown", AirPlay.next(volAirPlay, -1));
             } else if (volFine >= 0) {
 
                 if (!Float.isNaN(volStepDb) && !Float.isInfinite(volStepDb)) {

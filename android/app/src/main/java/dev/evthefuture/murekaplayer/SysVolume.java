@@ -176,8 +176,12 @@ final class SysVolume {
     // a gap of 6 dB has twice the levels of one of 3 dB. As many as the
     // phone's own, each gap has one, the phone's steps alone above the
     // first. The steps' dB are those trained or set by hand for the
-    // speaker, else Android's curve. 0 from a player too old to send it,
-    // one level at each whole percent
+    // speaker, else Android's curve. Each speaker can have a number of its
+    // own, the others and this phone the fallback. The one for the output
+    // in use, 0 from a player too old to send it, one level at each whole
+    // percent
+    private static final Map<String, Integer> LEVELS_BY_ADDRESS = new HashMap<>();
+    private static int levelsFallback = 0;
     private static int levels = 0;
     private static int delayFallback = -1;
     private static int stepDelay = -1;
@@ -358,6 +362,9 @@ final class SysVolume {
 
                 fineBeforePress = -1;
                 fineKeepUntil = SystemClock.uptimeMillis() + FINE_KEEP_MS;
+
+                // The levels next to it are this speaker's now
+                Hub.setFineSteps(fineNext(finePct, 1, max), fineNext(finePct, -1, max));
             }
 
             // Soon after a start or a change of output, a step that changed
@@ -966,7 +973,9 @@ final class SysVolume {
         DELAY_BY_ADDRESS.clear();
         LOW_BY_ADDRESS.clear();
         LOW_STEPS_BY_ADDRESS.clear();
+        LEVELS_BY_ADDRESS.clear();
         lowStepsFallback = 0;
+        levelsFallback = 0;
         lowFallback = 0;
         delayFallback = -1;
         gapsFallback = new TreeMap<>();
@@ -1073,9 +1082,24 @@ final class SysVolume {
 
             lowStepsFallback = fbLowSteps > 0 && fbLowSteps <= LOW_STEPS_MAX ? fbLowSteps : 0;
 
-            int n = o.optInt("levels", 0);
+            levelsFallback = cleanLevels(o.optInt("levels", 0));
 
-            levels = n >= 2 && n <= 100 ? n : 0;
+            JSONObject levelCounts = o.optJSONObject("levelsBy");
+
+            if (levelCounts != null) {
+
+                Iterator<String> keys = levelCounts.keys();
+
+                while (keys.hasNext()) {
+
+                    String a = keys.next();
+                    int n = cleanLevels(levelCounts.optInt(a, 0));
+
+                    if (n > 0) {
+                        LEVELS_BY_ADDRESS.put(a.toUpperCase(Locale.ROOT), n);
+                    }
+                }
+            }
 
             JSONObject caps = o.optJSONObject("caps");
 
@@ -1146,6 +1170,10 @@ final class SysVolume {
         float t = (step - low.getKey()) / (float) (high.getKey() - low.getKey());
 
         return low.getValue() + (high.getValue() - low.getValue()) * t;
+    }
+
+    private static int cleanLevels(int n) {
+        return n >= 2 && n <= 100 ? n : 0;
     }
 
     private static float cleanStep(double db) {
@@ -1219,6 +1247,10 @@ final class SysVolume {
         Integer ownLowSteps = address.isEmpty() ? null : LOW_STEPS_BY_ADDRESS.get(address);
 
         lowSteps = ownLowSteps != null ? ownLowSteps : lowStepsFallback;
+
+        Integer ownLevels = address.isEmpty() ? null : LEVELS_BY_ADDRESS.get(address);
+
+        levels = ownLevels != null ? ownLevels : levelsFallback;
 
         stepDelay = ownDelay != null ? ownDelay : (address.isEmpty() ? delayFallback : -1);
 

@@ -1,8 +1,9 @@
     // The AirPlay speakers as the player and the web view both show them:
     // each with its place on the network and what it is doing, a button to
-    // play there or stop, and under Set up its delays. Below, a speaker
-    // added by its address. Shared by the player and the web view's page,
-    // src/shared/airplay.js, inlined into both by embed-webview.sh
+    // play there or stop, and under Set up its volume steps and delays.
+    // Below, a speaker added by its address. Shared by the player and the
+    // web view's page, src/shared/airplay.js, inlined into both by
+    // embed-webview.sh
     //
     // box: the element to fill. host: { view(), the speakers read as a
     // promise, act(o), something done with one, answering the same }.
@@ -11,6 +12,7 @@
     const AP_DELAYS = [500, 1000, 1500, 2000, 2500];
     const AP_LATE_STEP = 50;
     const AP_LATE_MOST = 5000;
+    const AP_STEPS = [10, 15, 20, 25, 30, 40, 50, 75, 100];
     const AP_CSS = ""
         + ".mp-ap{display:flex;flex-direction:column;gap:6px;text-align:left}"
         + ".mp-ap-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;border-radius:10px;"
@@ -228,7 +230,7 @@
             return el;
         }
 
-        // A speaker's delays, and forgetting it
+        // A speaker's volume steps and delays, and forgetting it
         function more(s) {
 
             const el = document.createElement("div");
@@ -239,6 +241,9 @@
             const delayName = document.createElement("span");
             const pick = document.createElement("select");
             const why = document.createElement("div");
+            const steps = document.createElement("div");
+            const stepsName = document.createElement("span");
+            const count = document.createElement("select");
             const move = function (by) {
 
                 const to = Math.max(0, Math.min(AP_LATE_MOST, (Number(s.late) || 0) + by));
@@ -282,9 +287,37 @@
             });
             delay.appendChild(delayName);
             delay.appendChild(pick);
-            why.textContent = "Extra delay moves the waveform and the lyrics later, to where the sound is. Snapcast adds its own buffer, 1000 ms unless changed there. "
+            steps.className = "mp-ap-line";
+            stepsName.textContent = "Volume steps";
+            count.setAttribute("aria-label", "Volume steps");
+
+            for (const n of AP_STEPS.concat(AP_STEPS.indexOf(s.steps) < 0 && s.steps > 0 ? [s.steps] : [])) {
+
+                const o = document.createElement("option");
+
+                o.value = String(n);
+                o.textContent = String(n);
+                count.appendChild(o);
+            }
+
+            count.value = String(s.steps);
+            count.addEventListener("change", function () {
+
+                count.blur();
+                act({ what: "set", key: s.key, steps: Number(count.value) });
+            });
+            steps.appendChild(stepsName);
+            steps.appendChild(count);
+
+            why.textContent = "Volume steps is how many presses of a volume button it takes from silence to full volume. Extra delay moves the waveform and the lyrics later, to where the sound is. Snapcast adds its own buffer, 1000 ms unless changed there. "
                 + "Sent ahead is how long the sound is on its way: longer survives a worse network, shorter answers Play and a skip sooner. "
                 + "Snapcast needs 1.5 s or more to have lost sound sent again.";
+
+            // An app from before has no such number
+            if (s.steps > 0) {
+                el.appendChild(steps);
+            }
+
             el.appendChild(late);
             el.appendChild(delay);
             el.appendChild(why);
