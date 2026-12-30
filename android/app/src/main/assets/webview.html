@@ -2506,20 +2506,24 @@
     .pPop {
         position: fixed;
         inset: 0;
+        top: var(--seenTop, 0px);
+        bottom: auto;
+        height: var(--seenH, 100%);
         z-index: 57;
         display: flex;
         align-items: center;
         justify-content: center;
+        font-size: clamp(17px, 1.8vw, 26px);
     }
 
     .pPopBox {
         background: var(--bg);
         border: 1px solid rgba(72, 225, 235, 0.45);
         border-radius: 18px;
-        padding: 2.4vh 2.4vw;
+        padding: 2.4vh 0;
         width: min(760px, 94vw);
         max-height: min(88vh, calc(100% - 16px));
-        overflow-y: auto;
+        overflow: hidden;
         box-sizing: border-box;
         display: flex;
         flex-direction: column;
@@ -2528,7 +2532,45 @@
 
     /* Its name at the top in cyan, the close button round at its right */
     .pPopBox > .pPopTop {
+        flex: 0 0 auto;
         align-items: center;
+        padding-left: 2.4vw;
+        padding-right: 2.4vw;
+    }
+
+    /* What is under it scrolls by itself, so the name and the close button
+       stay where they are */
+    .pPopScroll {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        -webkit-overflow-scrolling: touch;
+        padding: 0 2.4vw;
+        display: flex;
+        flex-direction: column;
+        gap: 1.2vh;
+    }
+
+    .pPopScroll > * {
+        flex-shrink: 0;
+    }
+
+    html.phone .pPopBox {
+        width: calc(100% - 24px);
+        max-height: calc(100% - 24px);
+        padding: 12px 0;
+    }
+
+    html.phone #panelPops .pPopBox > .pPopTop,
+    html.phone #panelPops .pPopScroll {
+        padding-left: 14px;
+        padding-right: 14px;
+    }
+
+    html.phone #panelPops .pPopBox > .pPopTop .pText:first-child {
+        color: var(--accent);
+        font-size: 1.15em;
     }
 
     .pPopBox > .pPopTop .pText:first-child {
@@ -2538,7 +2580,7 @@
     }
 
     /* Kept round where the buttons of a page are made one width */
-    #panelBody .pPopBox .pBtn.pPopX {
+    #panelPops .pPopBox .pBtn.pPopX {
         flex: 0 0 auto;
         width: 48px !important;
         min-width: 48px !important;
@@ -5307,15 +5349,18 @@
         overflow-wrap: anywhere;
     }
 
+    html.phone #panelPops .pImg,
     html.phone #panelBody .pImg {
         width: 56px;
         height: 56px;
     }
 
+    html.phone #panelPops .pText.title,
     html.phone #panelBody .pText.title {
         font-size: 15px;
     }
 
+    html.phone #panelPops .pRow.kv > .pText:first-child,
     html.phone #panelBody .pRow.kv > .pText:first-child {
         flex-basis: 96px;
         font-size: 12px;
@@ -5355,6 +5400,7 @@
     }
 
     .pCol.now > .pText + .pText,
+    #panelPops .pRow.float > .pCol.now > .pText + .pText,
     #panelBody .pRow.float > .pCol.now > .pText + .pText {
         margin-top: 0;
         padding-top: 4px;
@@ -5407,12 +5453,14 @@
     }
 
     /* Buttons across the page, the same width side by side */
+    #panelPops .pRow.even,
     #panelBody .pRow.even {
         display: grid;
         gap: 10px;
         align-items: stretch;
     }
 
+    #panelPops .pBtn.full,
     #panelBody .pBtn.full {
         width: 100%;
         min-width: 0;
@@ -5421,6 +5469,7 @@
     }
 
     /* Buttons spread out, onto another line when they do not fit */
+    #panelPops .pRow.spread.btns,
     #panelBody .pRow.spread.btns {
         flex-wrap: wrap;
         align-items: center;
@@ -5428,11 +5477,13 @@
         column-gap: 10px;
     }
 
+    #panelPops .pRow.spread.btns > .pBtn,
     #panelBody .pRow.spread.btns > .pBtn {
         flex: 0 1 auto;
         min-width: 0;
     }
 
+    #panelPops .pRow.spread.btns > .pBtn:last-child,
     #panelBody .pRow.spread.btns > .pBtn:last-child {
         margin-left: auto;
     }
@@ -5529,50 +5580,64 @@
 
     /* Every control of the settings as tall as the others: switches,
        buttons, drop-downs and color swatches */
-    #panelBody {
+    #panelBody,
+    #panelPops {
         --pctl-h: var(--ctl-h);
     }
 
-    html.phone #panelBody {
+    html.phone #panelBody,
+    html.phone #panelPops {
         --pctl-h: 40px;
     }
 
+    #panelPops .pBtn,
     #panelBody .pBtn,
+    #panelPops .pClick,
     #panelBody .pClick,
+    #panelPops .pSelect,
     #panelBody .pSelect,
+    #panelPops .pColor,
     #panelBody .pColor {
         box-sizing: border-box;
         min-height: var(--pctl-h);
     }
 
+    #panelPops .pSelect,
     #panelBody .pSelect,
+    #panelPops .pColor,
     #panelBody .pColor {
         height: var(--pctl-h);
     }
 
     /* A name with its explanation keeps its control beside it */
+    #panelPops .pRow.top,
     #panelBody .pRow.top {
         flex-wrap: nowrap;
     }
 
+    #panelPops .pRow.top > .pCol,
     #panelBody .pRow.top > .pCol {
         flex: 1 1 0;
     }
 
     /* The control floats at the right of the name and its explanation,
        the words running on under it once past it, with room kept round it */
+    #panelPops .pRow.float,
     #panelBody .pRow.float {
         display: block;
     }
 
+    #panelPops .pRow.float > .pCol,
     #panelBody .pRow.float > .pCol {
         display: flow-root;
     }
 
+    #panelPops .pRow.float > .pCol > .pText + .pText,
     #panelBody .pRow.float > .pCol > .pText + .pText {
         margin-top: 4px;
     }
 
+    #panelPops .pCtl,
     #panelBody .pCtl {
         float: right;
         display: flex;
@@ -5584,6 +5649,7 @@
         margin: 0 0 12px 18px;
     }
 
+    #panelPops .pCtl > *,
     #panelBody .pCtl > * {
         margin-top: 0;
         margin-bottom: 0;
@@ -5591,12 +5657,14 @@
 
     /* A row of controls in the group, a stepper with its switch, kept to
        the right edge, wrapping there when narrow */
+    #panelPops .pCtl > .pRow,
     #panelBody .pCtl > .pRow {
         padding: 0;
         gap: 8px;
         justify-content: flex-end;
     }
 
+    html.phone #panelPops .pCtl,
     html.phone #panelBody .pCtl {
         max-width: 58%;
         margin: 0 0 6px 12px;
@@ -5605,10 +5673,12 @@
     /* A name with its control and no explanation: the name wraps rather
        than push the control onto a line of its own, which keeps to the
        right like the others */
+    html.phone #panelPops .pRow:not(.top):not(.spread):not(.kv),
     html.phone #panelBody .pRow:not(.top):not(.spread):not(.kv) {
         justify-content: flex-end;
     }
 
+    html.phone #panelPops .pRow:not(.top):not(.spread):not(.kv) > .pText:first-child:not(:last-child),
     html.phone #panelBody .pRow:not(.top):not(.spread):not(.kv) > .pText:first-child:not(:last-child) {
         flex: 1 1 0;
         min-width: 38%;
@@ -5670,6 +5740,7 @@
         height: 1em;
     }
 
+    #panelPops .pSelBox > .pSelect,
     #panelBody .pSelBox > .pSelect {
         position: absolute;
         inset: 0;
@@ -7861,28 +7932,35 @@
         content: "Done";
     }
 
-    html.phone #panelScroll {
+    html.phone #panelScroll,
+    html.phone #panelPops .pPop {
         font-size: 12px;
         line-height: 1.4;
     }
 
-    html.phone #panelBody {
+    html.phone #panelBody,
+    html.phone #panelPops {
         --pctl-h: 30px;
     }
 
+    html.phone #panelPops .pText,
     html.phone #panelBody .pText,
+    html.phone #panelPops .pRow > .pText,
     html.phone #panelBody .pRow > .pText,
+    html.phone #panelPops .pCol > .pText,
     html.phone #panelBody .pCol > .pText {
         padding-left: 0;
         padding-right: 0;
         color: #fff;
     }
 
+    html.phone #panelPops .pText.small,
     html.phone #panelBody .pText.small {
         font-size: 11px;
         color: #888;
     }
 
+    html.phone #panelPops .pText.head,
     html.phone #panelBody .pText.head {
         padding: 0 0 4px;
         color: #bbb;
@@ -7891,7 +7969,9 @@
         letter-spacing: 0;
     }
 
+    html.phone #panelPops .pBtn,
     html.phone #panelBody .pBtn,
+    html.phone #panelPops .pClick,
     html.phone #panelBody .pClick {
         padding: 6px 12px;
         margin: 0;
@@ -7904,43 +7984,54 @@
         line-height: normal;
     }
 
+    html.phone #panelPops .pBtn.on,
     html.phone #panelBody .pBtn.on,
+    html.phone #panelPops .pClick.on,
     html.phone #panelBody .pClick.on {
         background: var(--accent);
         color: #000;
     }
 
+    html.phone #panelPops .pBtn.wide,
     html.phone #panelBody .pBtn.wide {
         min-height: 35px;
         padding: 10px 12px;
         margin: 6px 0 12px;
     }
 
+    html.phone #panelPops .pBtn.pVal,
     html.phone #panelBody .pBtn.pVal {
         min-width: 56px;
     }
 
+    html.phone #panelPops .pCtl .pRow > .pBtn:not(.pVal),
     html.phone #panelBody .pCtl .pRow > .pBtn:not(.pVal) {
         min-width: 40px;
     }
 
+    html.phone #panelPops input.pNumIn,
     html.phone #panelBody input.pNumIn {
         width: 56px;
     }
 
+    html.phone #panelPops .pSelBox,
     html.phone #panelBody .pSelBox,
+    html.phone #panelPops input.pNumIn,
     html.phone #panelBody input.pNumIn,
+    html.phone #panelPops .pField,
     html.phone #panelBody .pField {
         border-radius: 6px;
         font-size: 12px;
     }
 
+    html.phone #panelPops .pSelBox,
     html.phone #panelBody .pSelBox {
         padding: 0 8px;
         border-color: #555;
         background: #333;
     }
 
+    html.phone #panelPops .pRow,
     html.phone #panelBody .pRow {
         gap: 8px;
         padding: 4px 0;
@@ -8397,6 +8488,7 @@
         </div>
         <div class="sheetBody" id="panelScroll"><div id="panelBody"></div></div>
     </div>
+    <div id="panelPops"></div>
 </div>
 <div id="toast"></div>
 <div id="pickBar">
@@ -29260,7 +29352,9 @@
         const want = Math.round(widest) + "px";
 
         if (box.style.getPropertyValue("--ctl-col") !== want) {
+
             box.style.setProperty("--ctl-col", want);
+            $("panelPops").style.setProperty("--ctl-col", want);
         }
     }
 
@@ -29269,11 +29363,12 @@
         if ($("panel").style.display === "flex") {
             measureControlColumn();
 
-            for (const sb of $("panelBody").querySelectorAll(".pSelBox")) {
+            for (const sb of $("panel").querySelectorAll(".pSelBox")) {
                 paintSelectBox(sb);
             }
 
             evenSelectBoxes($("panelBody"));
+            evenSelectBoxes($("panelPops"));
         }
     });
 
@@ -29284,6 +29379,59 @@
     // A finger on the panel, maybe swiping it: a new drawing waits
     let panelHeld = false;
     let panelHeldAgain = false;
+
+    // The same for a finger scrolling a dialog of the panel, and for as
+    // long as it glides on after
+    let popHeld = false;
+    let popFinger = false;
+    let popHeldTimer = 0;
+    const POP_GLIDE_MS = 250;
+
+    function popLetGo(ms) {
+
+        clearTimeout(popHeldTimer);
+        popHeldTimer = setTimeout(function () {
+
+            // A finger resting on it holds it all the same
+            if (popFinger) {
+                return;
+            }
+
+            popHeld = false;
+
+            if (panelHeldAgain && !panelHeld) {
+
+                panelHeldAgain = false;
+                loadPanel();
+            }
+        }, ms);
+    }
+
+    // In the panel's page or in a dialog of it
+    function inPanel(el) {
+        return $("panelBody").contains(el) || $("panelPops").contains(el);
+    }
+
+    // The dialog of the panel that is open now
+    function panelPopOpen() {
+        return $("panelPops").querySelector(".pPop");
+    }
+
+    // Closed here at once and on the phone, whose answer draws the page
+    // anew. The page as drawn no longer counts, so should the phone keep it
+    // open, it comes back
+    function closePanelPop() {
+
+        const pop = panelPopOpen();
+
+        if (!pop || !pop.__close) {
+            return;
+        }
+
+        panelDrawn = "";
+        pop.remove();
+        panelAction("hclick", pop.__close);
+    }
 
     // A reading that came while a drop-down of the settings was open, drawn
     // once it closes. Drawn under it, the browser closed the open list
@@ -29304,13 +29452,13 @@
         // the finger holds the drawing back by itself
         const typed = active && /^(SELECT|INPUT|TEXTAREA)$/.test(active.tagName) && active.type !== "range";
 
-        if (typed && $("panelBody").contains(active)) {
+        if (typed && inPanel(active)) {
 
             selectHeldItems = items;
             return;
         }
 
-        if (panelHeld) {
+        if (panelHeld || popHeld) {
 
             panelHeldAgain = true;
             return;
@@ -29329,22 +29477,32 @@
         const box = $("panelBody");
         const scroller = $("panelScroll");
         const keep = scroller.scrollTop;
-        const popWas = box.querySelector(".pPopBox");
+        const pops = $("panelPops");
+        const popWas = pops.querySelector(".pPopScroll");
         const popKeep = popWas ? popWas.scrollTop : 0;
 
         box.textContent = "";
+        pops.textContent = "";
         panelNodes(panelClean(items, true), box);
 
-        const popNow = box.querySelector(".pPopBox");
-
-        if (popNow) {
-            popNow.scrollTop = popKeep;
+        // A dialog out of the page that scrolls: in there Safari cut it off
+        // at the page's edges, and a finger on it moved the page
+        for (const pop of Array.from(box.querySelectorAll(".pPop"))) {
+            pops.appendChild(pop);
         }
 
         addLocalSection(box);
         tidyPanelButtons(box);
+        tidyPanelButtons(pops);
         measureControlColumn();
         floatPanelRows(box);
+        floatPanelRows(pops);
+
+        const popNow = pops.querySelector(".pPopScroll");
+
+        if (popNow) {
+            popNow.scrollTop = popKeep;
+        }
 
         // Kept for drawing this page at once next time, and as the one the
         // panel showed last
@@ -29359,28 +29517,59 @@
         panelPageDrawn = pageKey;
     }
 
-    $("panelBody").addEventListener("change", function (ev) {
+    for (const id of ["panelBody", "panelPops"]) {
 
-        if (ev.target.tagName === "SELECT") {
+        $(id).addEventListener("change", function (ev) {
 
+            if (ev.target.tagName === "SELECT") {
+
+                setTimeout(function () {
+                    ev.target.blur();
+                }, 0);
+            }
+        }, true);
+
+        $(id).addEventListener("blur", function (ev) {
+
+            if (!/^(SELECT|INPUT|TEXTAREA)$/.test(ev.target.tagName) || !selectHeldItems) {
+                return;
+            }
+
+            const items = selectHeldItems;
+
+            selectHeldItems = null;
             setTimeout(function () {
-                ev.target.blur();
+                renderPanel(items);
             }, 0);
-        }
-    }, true);
+        }, true);
+    }
 
-    $("panelBody").addEventListener("blur", function (ev) {
+    // No new drawing of a dialog under a finger, which would stop it from
+    // scrolling
+    $("panelPops").addEventListener("touchstart", function () {
 
-        if (!/^(SELECT|INPUT|TEXTAREA)$/.test(ev.target.tagName) || !selectHeldItems) {
-            return;
-        }
+        clearTimeout(popHeldTimer);
+        popFinger = true;
+        popHeld = true;
+    }, { passive: true });
 
-        const items = selectHeldItems;
+    for (const name of ["touchend", "touchcancel"]) {
 
-        selectHeldItems = null;
-        setTimeout(function () {
-            renderPanel(items);
-        }, 0);
+        $("panelPops").addEventListener(name, function (ev) {
+
+            if (ev.touches.length === 0) {
+
+                popFinger = false;
+                popLetGo(0);
+            }
+        }, { passive: true });
+    }
+
+    $("panelPops").addEventListener("scroll", function () {
+
+        // Gliding on once the finger has let go
+        popHeld = true;
+        popLetGo(POP_GLIDE_MS);
     }, true);
 
     // The phone's own Done buttons close its panel, here Close does that, so
@@ -29434,13 +29623,33 @@
             x.setAttribute("aria-label", "Close");
             x.classList.add("pPopX");
             first.classList.add("pPopTop");
+
+            // Closed at once, not first when the phone has answered
+            if (node.close) {
+
+                x.addEventListener("click", function (ev) {
+
+                    ev.stopPropagation();
+                    closePanelPop();
+                }, true);
+            }
         }
 
+        // All but the top in a part that scrolls
+        const body = document.createElement("div");
+
+        body.className = "pPopScroll";
+
+        while (box.children.length > (x ? 1 : 0)) {
+            body.appendChild(box.children[x ? 1 : 0]);
+        }
+
+        box.appendChild(body);
         pop.appendChild(box);
         pop.addEventListener("click", function (ev) {
 
-            if (ev.target === pop && node.close) {
-                panelAction("hclick", node.close);
+            if (ev.target === pop) {
+                closePanelPop();
             }
         });
         pop.__close = node.close || "";
@@ -29454,13 +29663,13 @@
             return;
         }
 
-        const pop = $("panelBody").querySelector(".pPop");
+        const pop = panelPopOpen();
 
         if (pop && pop.__close && !(trainUi && trainUi.pop.style.display === "flex") && !(editUi && editUi.pop && editUi.pop.style.display === "flex")) {
 
             ev.preventDefault();
             ev.stopPropagation();
-            panelAction("hclick", pop.__close);
+            closePanelPop();
         }
     }, true);
 
@@ -30826,6 +31035,7 @@
         panelName = name;
         $("panelTitle").textContent = PANEL_TITLES[name] || name;
         $("panelBody").textContent = "";
+        $("panelPops").textContent = "";
         $("panel").style.display = "flex";
 
         // The page it showed last right away, otherwise a wait
@@ -45085,6 +45295,17 @@
             panelShowTimer = setTimeout(function () {
                 part.style.opacity = "";
             }, 1500);
+        } },
+
+        // A dialog of the settings, swiped down from its top or once what
+        // is in it is scrolled to the top
+        { pop: "panelPops", box: "panelPops", close: closePanelPop, cross: false, mover: function () {
+            return $("panelPops").querySelector(".pPopBox");
+        }, when: function () {
+
+            const pop = panelPopOpen();
+
+            return !!(pop && pop.__close);
         } },
 
         // The whole song list, but not on a phone, where it is part of the

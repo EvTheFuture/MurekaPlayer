@@ -4,6 +4,12 @@
 
 In development.
 
+- **A speaker's settings scroll and close in the web view.** The dialog lay
+  inside the page that scrolls, so on an iPhone it was cut off at the page's
+  edges, its close button scrolled away, and a finger on it mostly moved the
+  page behind. It is now over the page, its name and close button stay at
+  the top, also in the app, and a swipe down closes the dialog and not the
+  page. The cross closes it at once. (2.1.0.33)
 - **The number of volume steps is set for each speaker.** With More volume
   steps on, Steps in all is on each speaker's page under Sound, Speakers.
   The number set before is now the default's, for every speaker without one
