@@ -1179,6 +1179,15 @@ final class PlayerWeb {
             }
         }
 
+        // A piece of a song the trimmer plays, sent to the speaker
+        @JavascriptInterface
+        public void airPlayPiece(String json) {
+
+            if (onMureka && json != null) {
+                AirPlay.piece(json);
+            }
+        }
+
         // A song about to be played, fetched ahead
         @JavascriptInterface
         public void airPlayReady(String url) {

@@ -755,6 +755,29 @@ final class AirPlay {
         }
     }
 
+    // A piece of a song for the trimmer, as JSON: from where to where in
+    // seconds, and how many of the last ones fade out
+    static void piece(String json) {
+
+        AirPlayOut o = out;
+
+        if (o == null) {
+            return;
+        }
+
+        try {
+
+            JSONObject a = new JSONObject(json);
+            String url = a.getString("url");
+
+            if (Mureka.isUrl(url)) {
+                o.piece(url, a.optString("title", ""), a.optDouble("from", 0), a.optDouble("to", 0), a.optDouble("fade", 0));
+            }
+        } catch (JSONException e) {
+            // Nothing that can be played
+        }
+    }
+
     static void ready(String url) {
 
         AirPlayOut o = out;

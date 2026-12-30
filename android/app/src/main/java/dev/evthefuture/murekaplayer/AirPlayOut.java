@@ -26,6 +26,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -129,6 +130,11 @@ final class AirPlayOut {
 
         volatile Mp3Song song;
         final long from;
+
+        // Where a piece of a song ends, -1 for all of it, and how many of
+        // its last frames fade out
+        final long to;
+        final int fade;
         final String title;
         final String artist;
         boolean decoded;
@@ -137,10 +143,12 @@ final class AirPlayOut {
         volatile long given;
         boolean again;
 
-        Item(Mp3Song song, long from, String title, String artist) {
+        Item(Mp3Song song, long from, long to, int fade, String title, String artist) {
 
             this.song = song;
             this.from = from;
+            this.to = to;
+            this.fade = fade;
             this.title = title;
             this.artist = artist;
         }
@@ -344,8 +352,21 @@ final class AirPlayOut {
     // once and starts here
     void play(String url, String title, String artist, double at, boolean follows) {
 
-        Mp3Song s = song(url);
-        Item item = new Item(s, Math.max(0, Math.round(at * RATE)), title, artist);
+        play(new Item(song(url), Math.max(0, Math.round(at * RATE)), -1, 0, title, artist), at, follows);
+    }
+
+    // A piece of a song, from one place in it to another and then quiet,
+    // its last seconds faded out as many as said. At once, whatever plays
+    void piece(String url, String title, double from, double to, double fade) {
+
+        long first = Math.max(0, Math.round(from * RATE));
+
+        play(new Item(song(url), first, Math.max(first, Math.round(to * RATE)),
+            (int) Math.round(Math.max(0, Math.min(60, fade)) * RATE), title, ""), from, false);
+    }
+
+    private void play(Item item, double at, boolean follows) {
+
         int mine;
 
         synchronized (lock) {
@@ -354,7 +375,8 @@ final class AirPlayOut {
                 return;
             }
 
-            if (follows && playing && begun && wanted != null && restOf(wanted) <= REST_MAX) {
+            // Nothing is joined to a piece, which has an end of its own
+            if (follows && playing && begun && wanted != null && wanted.to < 0 && restOf(wanted) <= REST_MAX) {
 
                 wanted = item;
                 items.add(item);
@@ -715,8 +737,24 @@ final class AirPlayOut {
 
         synchronized (lock) {
 
-            if (s != session || !begun || ringIn - ringOut < RaopSession.FRAMES) {
+            if (s != session || !begun) {
                 return false;
+            }
+
+            if (ringIn - ringOut < RaopSession.FRAMES) {
+
+                Item end = items.isEmpty() ? null : items.get(items.size() - 1);
+
+                if (end == null || end.to < 0 || !end.decoded) {
+                    return false;
+                }
+
+                // After a piece nothing more comes, so its silence goes out
+                // on time rather than waited for: a speaker that was just
+                // connected lost the last of a short one in that wait
+                Arrays.fill(pcm, (byte) 0);
+                quiet(s, frame);
+                return true;
             }
 
             Mark last = marks.isEmpty() ? null : marks.get(marks.size() - 1);
@@ -1168,8 +1206,12 @@ final class AirPlayOut {
     }
 
     // Decoded sound into the ring, waiting for room. False when the item is
-    // not wanted any more
-    private boolean put(Item item, short[] pcm, int from, int count, boolean first) throws InterruptedException {
+    // not wanted any more, or a piece is all there
+    private boolean put(Item item, short[] pcm, int from, int all, boolean first) throws InterruptedException {
+
+        long left = item.to < 0 ? Long.MAX_VALUE : Math.max(0, item.to - item.from - item.given);
+        boolean last = all >= left;
+        int count = (int) Math.min(all, left);
 
         synchronized (lock) {
 
@@ -1195,15 +1237,31 @@ final class AirPlayOut {
 
             for (int i = from * 2; i < (from + count) * 2; i++) {
 
-                ring[at] = pcm[i];
+                ring[at] = item.fade > 0 ? faded(pcm[i], left - (i / 2 - from), item.fade) : pcm[i];
                 at = at + 1 == ring.length ? 0 : at + 1;
             }
 
             ringIn += count;
             item.given += count;
+
+            // Blocks go out whole, so a piece that is over is filled up
+            // with silence for its last hundredth of a second to be heard
+            while (last && (ringIn - ringOut) % RaopSession.FRAMES != 0) {
+
+                ring[at] = 0;
+                ring[at + 1] = 0;
+                at = at + 2 == ring.length ? 0 : at + 2;
+                ringIn++;
+            }
+
             lock.notifyAll();
-            return true;
+            return !last;
         }
+    }
+
+    // A sample this many frames before the end of a piece that fades out
+    private static short faded(short v, long left, int fade) {
+        return left >= fade ? v : (short) Math.round(v * (double) left / fade);
     }
 
     // From one sample rate to another, in stereo, with a filter that keeps

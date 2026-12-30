@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.34";
+    const VERSION = "2.1.0.35";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -5433,6 +5433,7 @@
             iosFreshStart: true,
             iosRestartBetween: true,
             fxRestBetween: true,
+            fxAhead: "playback",
             iosSettle: true,
             iosStillAfter: true,
             iosHearCheck: true,
@@ -5738,6 +5739,7 @@
                     iosFreshStart: parsed.iosFreshStart !== false,
                     iosRestartBetween: parsed.iosRestartBetween !== false,
                     fxRestBetween: parsed.fxRestBetween !== false,
+                    fxAhead: cleanFxAhead(parsed.fxAhead),
                     iosSettle: parsed.iosSettle !== false,
                     iosStillAfter: parsed.iosStillAfter !== false,
                     iosHearCheck: parsed.iosHearCheck !== false,
@@ -16329,6 +16331,93 @@
     let fxComp = null;
     let fxOut = null;
 
+    // The guard after the volume. A profile that turns something up takes
+    // the loud parts of a song past full scale, where they are cut off,
+    // which crackles: +3 dB on a loud song was cut 300 times a second. The
+    // limiter turns such peaks down for as long as they last, and what
+    // still slips past it is bent softly. A compressor turns its sound up
+    // by itself, by 0.6 of what it takes from full scale, taken back after
+    let fxLimit = null;
+    let fxLimitBack = null;
+    const FX_LIMIT_DB = -1;
+    const FX_LIMIT_RATIO = 20;
+
+    // The soft bend: straight up to 0.95, never past 1. The sound goes in
+    // at a quarter, so what is up to 12 dB too loud is still on the curve
+    const FX_BEND_FROM = 0.95;
+    const FX_BEND_ROOM = 4;
+    const FX_BEND_POINTS = 16385;
+
+    function fxBendCurve() {
+
+        const curve = new Float32Array(FX_BEND_POINTS);
+        const rest = 1 - FX_BEND_FROM;
+
+        for (let i = 0; i < curve.length; i++) {
+
+            const x = (i / (curve.length - 1) * 2 - 1) * FX_BEND_ROOM;
+            const a = Math.abs(x);
+
+            curve[i] = Math.sign(x) * (a <= FX_BEND_FROM ? a : FX_BEND_FROM + rest * Math.tanh((a - FX_BEND_FROM) / rest));
+        }
+
+        return curve;
+    }
+
+    // Whether a profile can take a song past full scale
+    function profileBoosts(p) {
+        return p.gain + Math.max(0, Math.max.apply(null, p.bands.map(Number))) > 0;
+    }
+
+    // How far ahead the engine works out the sound. Unasked, a browser
+    // gives an engine the shortest way out it has, made for games: 4 ms on
+    // a phone, where any busy moment is a crackle, over Bluetooth too. For
+    // music it is asked for the way out made for playback
+    const FX_AHEAD = [
+        { value: "playback", label: "For music" },
+        { value: "most", label: "Most" },
+        { value: "interactive", label: "Shortest, as before" }
+    ];
+    const FX_AHEAD_MOST_SEC = 0.17;
+
+    // Named here, not looked up in the list: the settings are read before
+    // the list is there
+    function cleanFxAhead(v) {
+        return v === "most" || v === "interactive" ? v : "playback";
+    }
+
+    function newFxEngine(Ctx) {
+
+        const want = cleanFxAhead(settings.fxAhead);
+
+        try {
+            return new Ctx({ latencyHint: want === "most" ? FX_AHEAD_MOST_SEC : want });
+        } catch (e) {
+            return new Ctx();
+        }
+    }
+
+    // The holes the browser itself counts in what the engine sent out: the
+    // times the sound was not ready when it was due, and for how long in
+    // all. null where the browser does not count them
+    function engineHoles(ctx) {
+
+        const s = ctx && ctx.playbackStats;
+
+        if (!s || typeof s.underrunEvents !== "number") {
+            return null;
+        }
+
+        return { times: s.underrunEvents, ms: Math.round((Number(s.underrunDuration) || 0) * 1000) };
+    }
+
+    function engineHolesText(ctx) {
+
+        const h = engineHoles(ctx);
+
+        return h ? h.times + " times, " + h.ms + " ms in all" : "Not told";
+    }
+
     // The more volume steps' share of the level, last in the chain: put on
     // the song itself it went into the compressor, which took most of each
     // change between two of the phone's steps away, and the step after it
@@ -23968,7 +24057,7 @@
 
                 const Ctx = window.AudioContext || window.webkitAudioContext;
 
-                fxCtx = new Ctx();
+                fxCtx = newFxEngine(Ctx);
                 fxBands = SOUND_BANDS.map(function (b) {
 
                     const f = fxCtx.createBiquadFilter();
@@ -24000,7 +24089,23 @@
                 fxCut.Q.value = 0.7;
                 fxCut.connect(fxBands[0]);
                 fxComp.connect(fxOut);
-                fxOut.connect(fxShare);
+
+                fxLimit = fxCtx.createDynamicsCompressor();
+                fxLimit.threshold.value = 0;
+                fxLimit.ratio.value = 1;
+                fxLimit.knee.value = 0;
+                fxLimit.attack.value = 0.001;
+                fxLimit.release.value = 0.1;
+                fxLimitBack = fxCtx.createGain();
+                fxLimitBack.gain.value = 1 / FX_BEND_ROOM;
+
+                const bend = fxCtx.createWaveShaper();
+
+                bend.curve = fxBendCurve();
+                fxOut.connect(fxLimit);
+                fxLimit.connect(fxLimitBack);
+                fxLimitBack.connect(bend);
+                bend.connect(fxShare);
 
                 // The crackle meter last, passing the sound on unchanged, so
                 // the log tells whether a crackle is in what this engine
@@ -24098,6 +24203,17 @@
         put(fxComp.ratio, c ? c.ratio : 1);
         put(fxComp.knee, c ? c.knee : 0);
         put(fxOut.gain, dbToGain(p.gain));
+
+        // Off while the volume steps are trained, as the compressor is
+        if (fxLimit && fxLimitBack) {
+
+            const guard = !volTraining && profileBoosts(p);
+            const taken = guard ? FX_LIMIT_DB - FX_LIMIT_DB / FX_LIMIT_RATIO : 0;
+
+            put(fxLimit.threshold, guard ? FX_LIMIT_DB : 0);
+            put(fxLimit.ratio, guard ? FX_LIMIT_RATIO : 1);
+            put(fxLimitBack.gain, dbToGain(0.6 * taken) / FX_BEND_ROOM);
+        }
 
         if (fxCut) {
             put(fxCut.frequency, p.bassCut > 0 ? p.bassCut : 10);
@@ -29157,6 +29273,27 @@
     const CRACKLE_HOLE_SAMPLES = 8;
     let crackle = { looks: 0, holes: 0, holeLooks: 0, jumps: 0, level: 0 };
 
+    // The browser's own count of holes at the last line in the log
+    let crackleTold = null;
+
+    // What it counted since then, for the line. The engine's own holes come
+    // after the meter, which never sees them
+    function crackleOutText() {
+
+        const ctx = crackleNode ? crackleNode.context : null;
+        const now = engineHoles(ctx);
+        const was = crackleTold && crackleTold.ctx === ctx ? crackleTold : { times: 0, ms: 0 };
+
+        if (!now) {
+            return "";
+        }
+
+        crackleTold = { ctx: ctx, times: now.times, ms: now.ms };
+
+        return ", not ready in time " + (now.times - was.times) + " times, " + (now.ms - was.ms) + " ms"
+            + (ctx === fxCtx && fxLimit && Number(fxLimit.reduction) < -0.05 ? ", limiter " + Math.round(fxLimit.reduction * 10) / 10 + " dB" : "");
+    }
+
     function crackleLook() {
 
         if (!crackleNode || !crackleBuf || !loggingOn()) {
@@ -29230,7 +29367,7 @@
 
             dbgLog("Audio", "crackle meter at " + dbgNum(audio.currentTime) + ": " + crackle.holes + " holes in "
                 + crackle.holeLooks + " of " + crackle.looks + " looks, " + crackle.jumps + " sharp jumps, level "
-                + Math.round(crackle.level / crackle.looks * 100) / 100);
+                + Math.round(crackle.level / crackle.looks * 100) / 100 + crackleOutText());
             crackle = { looks: 0, holes: 0, holeLooks: 0, jumps: 0, level: 0 };
         }
     }
@@ -42723,6 +42860,11 @@
 
                 sub("Worked out ahead", ahead ? Math.round(ahead * 10000) / 10 + " ms, " + Math.round(ahead * engine.sampleRate) + " samples" : "Not told");
                 sub("Sample rate", engine.sampleRate + " Hz");
+                sub("Sound not ready in time", engineHolesText(engine));
+
+                if (engine === fxCtx && fxLimit) {
+                    sub("Limiter", Number(fxLimit.reduction) < -0.05 ? Math.round(fxLimit.reduction * 10) / 10 + " dB now" : "Nothing to hold back");
+                }
 
                 if (iosGain) {
                     sub("Its clock", iosRateLast === null ? "Measured over a minute" : iosRateText(iosRateLast));
@@ -47360,6 +47502,7 @@
 
         airPlayOn = o.on === true;
         airPlayName = String(o.name || "");
+        airPieceOver(true);
         airPlayPoint = null;
         airPlayGoing = false;
         airPlayUrl = "";
@@ -47443,6 +47586,7 @@
 
         // The same song once more: what the app says is of the round before
         // until its place is a new one
+        airPieceOver(true);
         airPlayAgain = follows && url === airPlayUrl;
         airPlayLast = follows && !airPlayAgain && airPlayEndedLen > 0 ? { url: airPlayUrl, length: airPlayEndedLen } : null;
         airPlayUrl = url;
@@ -47644,6 +47788,126 @@
             dbgLog("AirPlay", "paused where it was heard, " + dbgNum(to) + ", the song's clock at " + dbgNum(audio.currentTime));
             audio.currentTime = Math.max(airPlayFrom, to);
         }
+    }
+
+    // A piece of a song heard on the speaker, for the trimmer here and the
+    // web view's: its file, from where to where, since when it is heard by
+    // the page's clock, 0 before that, and who is told
+    let airPiece = null;
+    const AIR_PIECE_LOOK_MS = 100;
+
+    // Not heard at all in this long, it is given up
+    const AIR_PIECE_WAIT_MS = 20000;
+
+    // Whether the piece can be heard where the music is. An app from before
+    // sends whole songs only
+    function airPieceOffered(url) {
+
+        return airPlayOn && !!window.MurekaHost && typeof window.MurekaHost.airPlayPiece === "function"
+            && rtrimSrcOk(url);
+    }
+
+    // o: url, title, from, to and fade, the last seconds that fade out, 0
+    // for none. heard() as it begins to be heard, over(taken) at its end or
+    // when something else plays there, taken then, not when stopped here
+    function airPiecePlay(o, heard, over) {
+
+        airPieceStop();
+        airPlayGoing = false;
+        airPlayPoint = null;
+        airPiece = { url: o.url, from: o.from, to: o.to, startWall: 0, sentAt: performance.now(), heard: heard, over: over, timer: 0 };
+        dbgLog("AirPlay", "a piece of " + String(o.title || "a song") + " from " + dbgNum(o.from) + " to " + dbgNum(o.to)
+            + (o.fade > 0 ? ", faded out" : "") + ", for the trimmer");
+
+        try {
+            window.MurekaHost.airPlayPiece(JSON.stringify(o));
+        } catch (e) {
+            dbgLog("AirPlay", "the app did not take the piece, " + errText(e));
+        }
+
+        airPiece.timer = setInterval(airPieceLook, AIR_PIECE_LOOK_MS);
+    }
+
+    function airPieceLook() {
+
+        const a = airPiece;
+
+        if (!a) {
+            return;
+        }
+
+        const p = airPlayRead("airPlayNow");
+        const now = performance.now();
+
+        if (p.url !== a.url || p.waiting === true || typeof p.at !== "number" || p.at < a.from) {
+
+            if (now - a.sentAt > AIR_PIECE_WAIT_MS && !a.startWall) {
+
+                dbgLog("AirPlay", "the piece was not heard, given up");
+                airPieceOver();
+            }
+
+            return;
+        }
+
+        const start = now - (p.at - a.from) * 1000;
+
+        // Kept steady, a word that came late moves it only by much
+        if (!a.startWall || p.going === true && Math.abs(start - a.startWall) > 200) {
+
+            const first = !a.startWall;
+
+            a.startWall = start;
+
+            if (first) {
+                a.heard();
+            }
+        }
+
+        if (airPiece === a && p.at >= a.to - 0.005) {
+            airPieceOver();
+        }
+    }
+
+    // At its end, or something else is heard there now
+    function airPieceOver(taken) {
+
+        const a = airPiece;
+
+        if (!a) {
+            return;
+        }
+
+        airPieceStop(taken);
+        a.over(taken === true);
+    }
+
+    // Quiet at once. taken: the speaker plays something else already
+    function airPieceStop(taken) {
+
+        const a = airPiece;
+
+        if (!a) {
+            return;
+        }
+
+        airPiece = null;
+        clearInterval(a.timer);
+
+        if (taken === true) {
+            return;
+        }
+
+        try {
+            window.MurekaHost.airPlayPause();
+        } catch (e) {
+            // The speaker is gone
+        }
+    }
+
+    // How long the piece has been heard, in seconds
+    function airPieceHeard() {
+        return airPiece && airPiece.startWall ? (performance.now() - airPiece.startWall) / 1000 : 0;
     }
 
     // The header's button, bright while the music is on a speaker
@@ -67522,7 +67786,15 @@
         if (isApkHost() && !isIosLike()) {
 
             devPage.appendChild(makeLabel("Android sound tests"));
-            devPage.appendChild(makeHint("Against small crackles, as the iPhone had after a song change, until a pause and play. Each is in the debug log as it is used, and the crackle meter there tells holes and sharp jumps in what the engine makes every 15 seconds."));
+            devPage.appendChild(makeHint("Against small crackles, as the iPhone had after a song change, until a pause and play. Each is in the debug log as it is used, and the crackle meter there tells holes and sharp jumps in what the engine makes every 15 seconds, and how often the sound was not ready in time on its way out."));
+            devPage.appendChild(withHint(makeDropRow("Sound worked out ahead", FX_AHEAD, function () {
+                return cleanFxAhead(settings.fxAhead);
+            }, function (v) {
+
+                settings.fxAhead = cleanFxAhead(v);
+                saveSettings();
+                dbgLog("Audio", "sound worked out ahead: " + settings.fxAhead + ", from the next start of the player");
+            }), "How far ahead the sound engine has the sound ready. Too little, and a busy moment is a crackle. Taken the next time the app starts. Stats for nerds tells what it came to and how often the sound was not ready in time."));
             devPage.appendChild(withHint(makeBoolRow("Rest the sound engine between songs", function () {
                 return settings.fxRestBetween !== false;
             }, function (v) {
@@ -69073,7 +69345,7 @@
 
                     edit.gain = Math.max(-40, Math.min(12, Math.round(v)));
                     changed();
-                }, -40, 12, 1), "Below 0 turns the song down further than the device's lowest step, for sleeping. Above 0 can clip on loud songs."));
+                }, -40, 12, 1), "Below 0 turns the song down further than the device's lowest step, for sleeping. Above 0, the loudest parts are held back rather than cut off."));
 
             // Only a night profile turned down is left by a jump up
             if (!live && edit.night && lowerVolumeOffered()) {
@@ -76656,24 +76928,79 @@
         return bytes;
     }
 
-    // The preview is heard here, in the player, never elsewhere
-    function trimPlayElsewhere() {
-        return false;
+    // The preview where the music is: on the AirPlay speaker while it plays
+    // there, a second or two after the tap, else here in the player
+    let trimAirSeq = 0;
+
+    function trimPlayElsewhere(from, to, mode) {
+
+        const url = tr.song ? songUrl(tr.song) : "";
+
+        trimUi.where.textContent = trimWhereText();
+
+        if (!airPieceOffered(url)) {
+            return false;
+        }
+
+        trimAirSeq += 1;
+
+        const token = { phone: trimAirSeq };
+
+        tr.src = token;
+        tr.pieces = [];
+        tr.phone = { seq: trimAirSeq, startWall: 0 };
+        tr.playFrom = from;
+        tr.playTo = to;
+        tr.playAt = 0;
+        tr.playMode = mode || "kept";
+        airPiecePlay({
+            url: url,
+            title: String(tr.song.title || ""),
+            from: from,
+            to: to,
+            fade: trimFades() && to >= tr.end - 0.0005 ? TRIM_FADE : 0
+        }, function () {
+
+            if (tr && tr.src === token && airPiece) {
+                tr.phone.startWall = airPiece.startWall;
+            }
+        }, function (taken) {
+
+            if (!tr || tr.src !== token) {
+                return;
+            }
+
+            const heard = tr.phone.startWall > 0;
+
+            tr.src = null;
+            tr.pieces = [];
+            tr.phone = null;
+
+            // Taken over by the music or the speaker gone, not repeated
+            if (tr.loop && heard && !taken) {
+                trimPlayEnd();
+            } else {
+                trimPaint();
+            }
+        });
+        trimAnimate();
+        trimPaint();
+
+        return true;
     }
 
     function trimPhoneStop() {
-        return false;
+        airPieceStop();
     }
 
     // The trimmer in the player, over the panel, drawn by the shared
-    // buildTrimmer. Its zoom and fade are kept in the settings, and the
-    // preview is always heard here
+    // buildTrimmer. Its zoom and fade are kept in the settings
     function trimSongId() {
         return tr && tr.song ? tr.song.song_id : "";
     }
 
     function trimWhereText() {
-        return "";
+        return airPlayOn ? "The preview plays on " + airPlayName + ", a moment after the tap" : "";
     }
 
     function trimFadeGet() {
@@ -76856,6 +77183,7 @@
         };
 
         trimUi.heading.textContent = (pick ? "Part to remix: " : "Trim: ") + (song.title || "Untitled");
+        trimUi.where.textContent = trimWhereText();
         trimUi.titleInput.value = (song.title || "").slice(0, 50);
         trimUi.titleRow.style.display = pick ? "none" : "flex";
         trimUi.fadeRow.style.display = pick ? "none" : "flex";
@@ -78167,9 +78495,10 @@
 
     // The web view's trimmer heard through the phone, while the music plays
     // on the phone: its previews go where the songs go, Bluetooth or the
-    // phone's speaker, and through the sound profile in use. The song is
-    // read once and kept while the same song is trimmed
-    const rtrim = { id: "", buffer: null, ctx: null, pieces: [], seq: 0, ask: 0, from: 0, to: 0, startCtx: 0, playCtx: null, loading: false };
+    // phone's speaker, and through the sound profile in use, or the AirPlay
+    // speaker the music is on. The song is read once and kept while the
+    // same song is trimmed. air: heard on the AirPlay speaker
+    const rtrim = { air: false, id: "", buffer: null, ctx: null, pieces: [], seq: 0, ask: 0, from: 0, to: 0, startCtx: 0, playCtx: null, loading: false };
 
     // The engine and where to connect a piece: the sound profile's chain
     // when the songs go through it, else an engine of its own
@@ -78280,6 +78609,12 @@
         rtrim.pieces = [];
         rtrim.playCtx = null;
         rtrim.loading = false;
+
+        if (rtrim.air) {
+
+            rtrim.air = false;
+            airPieceStop();
+        }
     }
 
     // a: the song's id, from and to in seconds, whether the end fades and
@@ -78299,9 +78634,31 @@
         const from = Math.max(0, Number(a.from) || 0);
         const to = Math.max(from, Number(a.to) || 0);
         const end = Number(a.end) || to;
-        const out = rtrimOut();
+        const url = song ? songUrl(song) : src;
 
         rtrim.ask = Number(a.seq) || 0;
+
+        if (to - from >= 0.02 && airPieceOffered(url)) {
+
+            rtrim.air = true;
+            rtrim.loading = true;
+            rtrim.from = from;
+            rtrim.to = to;
+            airPiecePlay({ url: url, title: name, from: from, to: to, fade: a.fade === true && to >= end - 0.0005 ? TRIM_FADE : 0 }, function () {
+
+                rtrim.loading = false;
+                publishHostSoon();
+            }, function () {
+
+                rtrim.air = false;
+                rtrim.loading = false;
+                publishHostSoon();
+            });
+            publishHostSoon();
+            return;
+        }
+
+        const out = rtrimOut();
 
         if ((!song && !src) || !out || to - from < 0.02) {
 
@@ -78416,6 +78773,10 @@
 
         if (rtrim.loading) {
             return { seq: rtrim.ask, loading: true };
+        }
+
+        if (rtrim.air) {
+            return { seq: rtrim.ask, playing: true, heard: Math.round(airPieceHeard() * 1000) / 1000, from: rtrim.from, to: rtrim.to };
         }
 
         if (!rtrim.playCtx) {
@@ -141046,7 +141407,7 @@
         // when the phone can play it, else it plays here
         trimUi.where.style.display = state && !state.carAudio ? "block" : "none";
         trimUi.where.textContent = state && state.trimRemote === true
-            ? "The preview plays on the Android device, where the songs play"
+            ? (state.airPlay ? "The preview plays on " + state.airPlay + ", a moment after the tap" : "The preview plays on the Android device, where the songs play")
             : "The preview plays in this browser, not on the Android device or its Bluetooth";
 
         // The preview needs the sound to itself, the music pauses, shown

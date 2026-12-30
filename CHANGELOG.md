@@ -4,6 +4,20 @@
 
 In development.
 
+- **Less crackle in the Android app.** Two causes are gone. The sound
+  engine was given the shortest way out, made for games, with 4 ms of sound
+  ready on a phone, where a busy moment is heard as a crackle. It now asks
+  for the one made for music, with more under Developer, Sound worked out
+  ahead. And a sound profile that turns something up took loud songs past
+  full scale, where they were cut off many times a second. A limiter now
+  holds those parts back. Stats for nerds tells how often the sound was not
+  ready in time, and what the limiter does. (2.1.0.35)
+- **The trimmer is heard on the AirPlay speaker.** With the music on an
+  AirPlay speaker, the previews of the trimmer, and of the part to remix,
+  came out of the Android device itself. They now play on the speaker, in
+  the app and from the web view, with the fade at the end and the play head
+  where the sound is. They begin a moment after the tap, as the music does
+  there, and the trimmer says where it is heard. (2.1.0.35)
 - **Play here too keeps AirPlay.** With the music on an AirPlay speaker,
   Play here too in the web view turned AirPlay off, and the Android device
   played out loud itself. The speaker now plays on and the browser with it,

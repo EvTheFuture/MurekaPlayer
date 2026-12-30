@@ -50061,7 +50061,7 @@
         // when the phone can play it, else it plays here
         trimUi.where.style.display = state && !state.carAudio ? "block" : "none";
         trimUi.where.textContent = state && state.trimRemote === true
-            ? "The preview plays on the Android device, where the songs play"
+            ? (state.airPlay ? "The preview plays on " + state.airPlay + ", a moment after the tap" : "The preview plays on the Android device, where the songs play")
             : "The preview plays in this browser, not on the Android device or its Bluetooth";
 
         // The preview needs the sound to itself, the music pauses, shown
