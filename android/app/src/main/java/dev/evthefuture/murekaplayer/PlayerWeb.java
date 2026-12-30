@@ -1179,6 +1179,15 @@ final class PlayerWeb {
             }
         }
 
+        // The sound profile for the AirPlay speaker, {} for none
+        @JavascriptInterface
+        public void airPlaySound(String json) {
+
+            if (onMureka && json != null) {
+                AirPlay.sound(json);
+            }
+        }
+
         // A piece of a song the trimmer plays, sent to the speaker
         @JavascriptInterface
         public void airPlayPiece(String json) {

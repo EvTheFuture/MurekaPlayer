@@ -6,7 +6,8 @@
     // embed-webview.sh
     //
     // box: the element to fill. host: { view(), the speakers read as a
-    // promise, act(o), something done with one, answering the same }.
+    // promise, act(o), something done with one, answering the same, and
+    // sound(key), its sound profiles opened, where they are offered }.
     // Answers { start(), stop() }, read again while started
     const AP_READ_MS = 1500;
     const AP_DELAYS = [500, 1000, 1500, 2000, 2500];
@@ -320,6 +321,21 @@
 
             el.appendChild(late);
             el.appendChild(delay);
+
+            if (host.sound) {
+
+                const prof = document.createElement("div");
+                const profName = document.createElement("span");
+
+                prof.className = "mp-ap-line";
+                profName.textContent = "Sound profiles";
+                prof.appendChild(profName);
+                prof.appendChild(uiBtn("Choose", function () {
+                    host.sound(s.key);
+                }, true));
+                el.appendChild(prof);
+            }
+
             el.appendChild(why);
 
             if (s.kept) {

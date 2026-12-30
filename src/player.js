@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.35";
+    const VERSION = "2.1.0.36";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -19342,7 +19342,8 @@
     // embed-webview.sh
     //
     // box: the element to fill. host: { view(), the speakers read as a
-    // promise, act(o), something done with one, answering the same }.
+    // promise, act(o), something done with one, answering the same, and
+    // sound(key), its sound profiles opened, where they are offered }.
     // Answers { start(), stop() }, read again while started
     const AP_READ_MS = 1500;
     const AP_DELAYS = [500, 1000, 1500, 2000, 2500];
@@ -19656,6 +19657,21 @@
 
             el.appendChild(late);
             el.appendChild(delay);
+
+            if (host.sound) {
+
+                const prof = document.createElement("div");
+                const profName = document.createElement("span");
+
+                prof.className = "mp-ap-line";
+                profName.textContent = "Sound profiles";
+                prof.appendChild(profName);
+                prof.appendChild(uiBtn("Choose", function () {
+                    host.sound(s.key);
+                }, true));
+                el.appendChild(prof);
+            }
+
             el.appendChild(why);
 
             if (s.kept) {
@@ -22177,6 +22193,11 @@
 
         for (const a of Object.keys(s.devices)) {
 
+            // An AirPlay speaker's steps are the app's own
+            if (a.indexOf(AIR_SOUND_KEY) === 0) {
+                continue;
+            }
+
             if (cleanLevels(s.devices[a].levels) > 0) {
                 levels[a] = cleanLevels(s.devices[a].levels);
             }
@@ -23643,14 +23664,15 @@
     function nightOnConnect() {
 
         const s = sound();
+        const out = soundOut();
 
-        if (!btNow || !s.night) {
+        if (!out || !s.night) {
             return;
         }
 
-        const dev = s.devices[btNow.address];
+        const dev = s.devices[out.address];
         const how = dev && dev.nightOff ? dev.nightOff : "keep";
-        const name = btNow.name;
+        const name = out.name;
 
         if (how === "off") {
 
@@ -23698,8 +23720,90 @@
     // Set once the settings are built
     let openSoundEditor = null;
 
+    // Opens a speaker's own dialog there, by the key its profiles are kept
+    // under
+    let openSoundSpeaker = null;
+
+    function openAirSound(key) {
+
+        openSettings();
+
+        if (openSoundSpeaker) {
+            openSoundSpeaker(AIR_SOUND_KEY + key);
+        }
+    }
+
+    // Where the music comes out, as the profiles go by it: the AirPlay
+    // speaker while it is on one, whatever is connected besides, else the
+    // Bluetooth device. null for this device itself
+    const AIR_SOUND_KEY = "air:";
+
+    function soundOut() {
+        return airPlayOn ? { address: AIR_SOUND_KEY + (airPlayKey || airPlayName), name: airPlayName || "AirPlay" } : btNow;
+    }
+
     function soundOutKey() {
-        return btNow ? btNow.address : "device";
+
+        const out = soundOut();
+
+        return out ? out.address : "device";
+    }
+
+    // Another way out: a profile picked by hand or tweaked live was for the
+    // one before
+    function soundWayChanged() {
+
+        if (soundPick && soundPick.key !== soundOutKey()) {
+
+            dbgLog("Sound", "the profile picked by hand was for the speaker before, the settings again");
+            soundPick = null;
+        }
+
+        if (soundLive && soundLive.key !== soundOutKey()) {
+            endSoundLive("it was for the speaker before");
+        }
+    }
+
+    // The profile told to the app for the AirPlay speaker, which puts it on
+    // the sound it sends. Told when it is another one
+    let airSoundTold = "";
+
+    function airSoundOffered() {
+        return !!window.MurekaHost && typeof window.MurekaHost.airPlaySound === "function";
+    }
+
+    function tellAirSound() {
+
+        if (!airPlayOn || !airSoundOffered()) {
+            return;
+        }
+
+        const a = activeSound();
+        const p = sound().on ? a.profile : null;
+        const c = p && p.comp ? SOUND_COMP.find(function (x) {
+            return x.value === p.compLevel;
+        }) : null;
+        const said = JSON.stringify(p ? {
+            gain: p.gain,
+            cut: p.bassCut,
+            bands: p.bands.map(Number),
+            threshold: c ? c.threshold : 0,
+            ratio: c ? c.ratio : 1,
+            knee: c ? c.knee : 0
+        } : {});
+
+        if (said === airSoundTold) {
+            return;
+        }
+
+        airSoundTold = said;
+
+        try {
+            window.MurekaHost.airPlaySound(said);
+            dbgLog("AirPlay", p ? "the sound profile " + p.name + " for " + a.where : "no sound profile for " + a.where);
+        } catch (e) {
+            dbgLog("AirPlay", "the app did not take the sound profile, " + errText(e));
+        }
     }
 
     function liveSound() {
@@ -23825,7 +23929,7 @@
         const fresh = cleanProfile(Object.assign({}, e, {
             id: "",
             bands: e.bands.slice(),
-            name: (btNow ? btNow.name : e.name) + " tweaked"
+            name: (soundOut() ? soundOut().name : e.name) + " tweaked"
         }), sound().profiles.length);
 
         sound().profiles.push(fresh);
@@ -23853,8 +23957,9 @@
     function activeSound() {
 
         const s = sound();
-        const dev = btNow && s.devices[btNow.address] ? s.devices[btNow.address] : null;
-        const where = btNow ? btNow.name : "the Android device";
+        const out = soundOut();
+        const dev = out && s.devices[out.address] ? s.devices[out.address] : null;
+        const where = out ? out.name : "the Android device";
         let p = null;
 
         if (liveSound()) {
@@ -23881,7 +23986,8 @@
     function soundSetFor() {
 
         const s = sound();
-        const dev = btNow && s.devices[btNow.address] ? s.devices[btNow.address] : null;
+        const out = soundOut();
+        const dev = out && s.devices[out.address] ? s.devices[out.address] : null;
         const pick = function (own, fallback) {
 
             const id = own ? own : fallback;
@@ -23977,7 +24083,7 @@
         const live = !!liveSound();
         const setFor = soundSetFor();
         const asSet = soundProfile(sound().night && setFor.night ? setFor.night : setFor.day);
-        const here = btNow ? "this speaker" : "the Android device";
+        const here = soundOut() ? "this speaker" : "the Android device";
         const options = [{
             label: (picked || live ? "" : "\u2713 ") + "As set for " + a.where + (asSet ? ": " + asSet.name : ""),
             ring: true,
@@ -24170,6 +24276,8 @@
             });
         }
 
+        tellAirSound();
+
         if (!fxCtx) {
             return;
         }
@@ -24275,7 +24383,7 @@
         const was = activeSound();
 
         if (!noLower && s.night && !want && s.on && was.night && was.profile && was.profile.night
-            && was.profile.askLower && was.profile.gain < 0 && lowerVolumeOffered()) {
+            && was.profile.askLower && was.profile.gain < 0 && lowerVolumeOffered() && !airPlayOn) {
 
             askNightOff(was.profile);
             updateNightCtrlButton();
@@ -24384,23 +24492,15 @@
 
         if ((btNow ? btNow.address : "") !== was) {
 
-            // A profile picked by hand was for the way out before
-            if (soundPick && soundPick.key !== soundOutKey()) {
-
-                dbgLog("Sound", "the profile picked by hand was for the speaker before, the settings again");
-                soundPick = null;
-            }
-
-            if (soundLive && soundLive.key !== soundOutKey()) {
-                endSoundLive("it was for the speaker before");
-            }
-
+            soundWayChanged();
             dbgLog("Sound", btNow ? btNow.name + " connected, " + soundWords() : "no Bluetooth device, " + soundWords());
             applySound();
             updateNightCtrlButton();
             publishHostSoon();
 
-            if (btNow && settled) {
+            if (airPlayOn) {
+                dbgLog("Sound", "the music is on an AirPlay speaker, night mode left as it is");
+            } else if (btNow && settled) {
                 nightOnConnect();
             } else if (btNow && sound().night) {
                 dbgLog("Sound", btNow.name + " was there as the player started, night mode left as it is");
@@ -47436,6 +47536,9 @@
     // the app was told of a song it plays now
     let airPlayOn = false;
     let airPlayName = "";
+
+    // What the app knows the speaker by
+    let airPlayKey = "";
     let airPlayGoing = false;
 
     // The song the speaker was last told of, where it was to begin, and
@@ -47500,8 +47603,22 @@
         // Heard at a speaker until now, going on from that place
         const place = airPlayLeads() ? airPlayPlace(false) : null;
 
+        const keyWas = airPlayKey;
+
         airPlayOn = o.on === true;
         airPlayName = String(o.name || "");
+        airPlayKey = airPlayOn ? String(o.key || "") : "";
+
+        // Its sound profile, there before the first of the music is sent
+        airSoundTold = "";
+        soundWayChanged();
+        applySound();
+        updateNightCtrlButton();
+
+        if (airPlayOn && (!was || airPlayKey !== keyWas)) {
+            nightOnConnect();
+        }
+
         airPieceOver(true);
         airPlayPoint = null;
         airPlayGoing = false;
@@ -47953,7 +48070,12 @@
                 },
                 act: function (o) {
                     return Promise.resolve(airPlayRead("airPlayAct", JSON.stringify(o)));
-                }
+                },
+                sound: airSoundOffered() ? function (key) {
+
+                    closeAirPlay();
+                    openAirSound(key);
+                } : null
             });
             airPlayEl.appendChild(card);
             swipeDownCloses(airPlayEl, card, closeAirPlay);
@@ -55603,6 +55725,15 @@
             toggleSetsShown(typeof arg === "boolean" ? arg : undefined);
         } else if (cmd === "setsFold") {
             toggleSetsFolded(typeof arg === "boolean" ? arg : undefined);
+        } else if (cmd === "soundSpeaker") {
+
+            // An AirPlay speaker's dialog on the web view's copy of them
+            if (openSoundSpeaker) {
+
+                asWebSettings(function () {
+                    openSoundSpeaker(AIR_SOUND_KEY + String(arg || ""));
+                });
+            }
         } else if (cmd === "soundPick") {
             setSoundPick(typeof arg === "string" ? arg : "");
         } else if (cmd === "together") {
@@ -68420,13 +68551,31 @@
             return box;
         };
 
+        // The AirPlay speakers the app knows, each with the key its profiles
+        // are kept under
+        const airDevices = function () {
+
+            if (!airSoundOffered() || !airPlayOffered()) {
+                return [];
+            }
+
+            const list = airPlayRead("airPlayView", "0").speakers;
+
+            return (Array.isArray(list) ? list : []).filter(function (d) {
+                return d && typeof d.key === "string" && d.key !== "";
+            }).map(function (d) {
+                return { address: AIR_SOUND_KEY + d.key, name: String(d.name || d.host || "AirPlay"), air: true };
+            });
+        };
+
         const drawSoundNow = function () {
 
             const sd = sound();
             const devs = isApkHost() ? soundDevices() : [];
+            const airs = airDevices();
             const key = JSON.stringify([sd.profiles.map(function (x) {
                 return [x.id, x.name, soundProfileWords(x)];
-            }), devs.map(function (d) {
+            }), devs.concat(airs).map(function (d) {
                 return d.address + d.name;
             }), liveSound() ? [soundLive.n, soundProfileWords(soundLive.profile), liveFromName()] : 0,
             sd.on && activeSound().profile ? activeSound().profile.id : "", activeSound().where]);
@@ -68653,6 +68802,7 @@
             const speaker = function (title, get, set, phone, address) {
 
                 const key = phone ? "phone" : String(address || "");
+                const air = key.indexOf(AIR_SOUND_KEY) === 0;
                 const row = document.createElement("div");
                 const col = document.createElement("div");
                 const name = document.createElement("div");
@@ -68688,13 +68838,14 @@
                 // shows while it is the one open
                 const paintState = function () {
 
-                    const d = phone ? null : soundDevices().find(function (x) {
+                    const d = phone || air ? null : soundDevices().find(function (x) {
                         return x.address === address;
                     });
                     const fine = fineInfo();
-                    const here = typeof fine.output === "string" ? playsOn(fine, phone, address) : !!(d && d.active);
+                    const here = airPlayOn || air ? airPlayOn && soundOutKey() === key
+                        : (typeof fine.output === "string" ? playsOn(fine, phone, address) : !!(d && d.active));
                     const said = here ? "playing here" : (d && d.connected ? "connected" : "");
-                    const text = title + (said ? " \u00b7 " + said : "");
+                    const text = title + (air ? " \u00b7 AirPlay" : "") + (said ? " \u00b7 " + said : "");
                     const day = get("day") || "";
                     const night = get("night") || "";
                     const named = function (choices, v) {
@@ -68776,7 +68927,7 @@
                     soundChanged();
                 })));
                 box.appendChild(makeHint(phone
-                    ? "The default is for the Android device's own speaker and headphones, for a Bluetooth speaker without settings of its own, and for a speaker set to Same as default. None as a night profile keeps the profile in night mode."
+                    ? "The default is for the Android device's own speaker and headphones, for a speaker without settings of its own, and for a speaker set to Same as default. None as a night profile keeps the profile in night mode."
                     : "Same as default takes the default's. None leaves the sound as it is, and as a night profile keeps the profile in night mode."));
 
                 // A speaker of its own, connecting while night mode is on
@@ -68792,13 +68943,17 @@
                     box.appendChild(makeHint("Whether night mode stays on, is asked about or goes off when this speaker connects while it is on."));
                 }
 
-                if (!phone && capsOffered) {
+                if (air) {
+                    box.appendChild(makeHint("The app puts the profile on the sound it sends, so a change is heard a moment later, once what is on its way already has played. The speaker's volume steps and delays are under AirPlay, Set up."));
+                }
+
+                if (!phone && !air && capsOffered) {
 
                     capRow(get, set);
                     box.appendChild(makeHint("Lowers the speaker's volume to this level as it connects, if it is higher. A lower volume is left as it is. Off at the left end."));
                 }
 
-                if (stepsOffered) {
+                if (stepsOffered && !air) {
                     stepsRows(get, set, phone, address, title);
                 }
 
@@ -69200,7 +69355,7 @@
                 sound().fallback[k] = v;
             }, true);
 
-            for (const d of devs) {
+            for (const d of devs.concat(airs)) {
 
                 speaker(String(d.name || d.address), function (k) {
 
@@ -69238,7 +69393,7 @@
                 }, 1000);
             }
 
-            if (isApkHost() && devs.length === 0) {
+            if (isApkHost() && devs.length === 0 && airs.length === 0) {
                 soundBox.appendChild(makeHint("No paired Bluetooth devices seen. Bluetooth access is allowed under Charger and power."));
             }
 
@@ -69284,7 +69439,7 @@
                 return;
             }
 
-            const key = JSON.stringify([edit.id, edit.night, lowerVolumeOffered(), sound().profiles.length, live ? soundLive.n : 0, live ? liveFromName() : ""]);
+            const key = JSON.stringify([edit.id, edit.night, lowerVolumeOffered(), sound().profiles.length, live ? soundLive.n : 0, live ? liveFromName() : "", airPlayOn]);
 
             if (key === soundEditKey) {
                 return false;
@@ -69312,7 +69467,7 @@
             // Live, only what is heard: the name and when it is used go
             // with a profile it is saved to
             if (live) {
-                soundEditBox.appendChild(makeHint("From " + liveFromName() + ", for " + activeSound().where + ". Heard at once and not saved, until saved below. Kept until set back or another speaker or headphones take over."));
+                soundEditBox.appendChild(makeHint("From " + liveFromName() + ", for " + activeSound().where + ". Heard " + (airPlayOn ? "a moment later" : "at once") + " and not saved, until saved below. Kept until set back or another speaker or headphones take over."));
             }
 
             const nameRow = makeTextRow("Name", function () { return edit.name; }, function (v) {
@@ -69640,6 +69795,14 @@
         };
 
         openSoundEditor = openSoundEdit;
+        openSoundSpeaker = function (key) {
+
+            soundSpeakerOpen = key;
+            soundPopScroll = 0;
+            soundKey = "";
+            drawSound();
+            showSettingsPage("sound");
+        };
         drawSound();
         settingsRefreshers.push(drawSound);
         settingsRefreshers.push(drawSoundEdit);
@@ -106860,7 +107023,8 @@
     // embed-webview.sh
     //
     // box: the element to fill. host: { view(), the speakers read as a
-    // promise, act(o), something done with one, answering the same }.
+    // promise, act(o), something done with one, answering the same, and
+    // sound(key), its sound profiles opened, where they are offered }.
     // Answers { start(), stop() }, read again while started
     const AP_READ_MS = 1500;
     const AP_DELAYS = [500, 1000, 1500, 2000, 2500];
@@ -107174,6 +107338,21 @@
 
             el.appendChild(late);
             el.appendChild(delay);
+
+            if (host.sound) {
+
+                const prof = document.createElement("div");
+                const profName = document.createElement("span");
+
+                prof.className = "mp-ap-line";
+                profName.textContent = "Sound profiles";
+                prof.appendChild(profName);
+                prof.appendChild(uiBtn("Choose", function () {
+                    host.sound(s.key);
+                }, true));
+                el.appendChild(prof);
+            }
+
             el.appendChild(why);
 
             if (s.kept) {
@@ -127066,6 +127245,17 @@
                     return send("airPlay", o).then(function (res) {
                         return res ? res.json() : null;
                     });
+                },
+
+                // The app opens the speaker's dialog on its settings, shown
+                // here
+                sound: function (key) {
+
+                    closeBtPop();
+                    send("soundSpeaker", key);
+                    setTimeout(function () {
+                        showPanel("settings");
+                    }, 150);
                 }
             });
         }

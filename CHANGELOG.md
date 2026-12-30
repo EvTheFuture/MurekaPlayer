@@ -4,6 +4,16 @@
 
 In development.
 
+- **Sound profiles on AirPlay speakers.** The equalizer, bass cut, compressor
+  and volume of a sound profile now work over AirPlay too. The app decodes the
+  songs itself there and sent them as they were, past the player's sound
+  engine; it now shapes them on the way out, limiter included. Each AirPlay
+  speaker has a day and a night profile of its own, under Settings, Sound, or
+  under Choose in the speaker's Set up, and one without a choice takes the
+  default's. Night mode, a profile picked by hand and tweaking live follow
+  along. A change is heard about 2 seconds later, once the sound on its way
+  has played. With no profile, or a flat one, the song is sent sample for
+  sample as before. (2.1.0.36)
 - **Less crackle in the Android app.** Two causes are gone. The sound
   engine was given the shortest way out, made for games, with 4 ms of sound
   ready on a phone, where a busy moment is heard as a crackle. It now asks

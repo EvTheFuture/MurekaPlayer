@@ -120,6 +120,9 @@ final class AirPlay {
     private static int round;
     private static String trouble = "";
     private static volatile AirPlayOut out;
+
+    // The sound profile the player last told, null for none
+    private static volatile SoundShape.Want shape;
     private static volatile float level = -1;
     private static volatile int steps = STEPS;
     private static long[] lastCounts = new long[3];
@@ -179,6 +182,10 @@ final class AirPlay {
 
     private static SharedPreferences prefs() {
         return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    private static double within(double v, double low, double high) {
+        return Math.max(low, Math.min(high, v));
     }
 
     private static int between(int v, int low, int high) {
@@ -437,6 +444,7 @@ final class AirPlay {
             try {
 
                 o = new AirPlayOut(owner(mine), InetAddress.getByName(host), port, RaopSession.RATE / 100 * delay / 10);
+                o.shape(shape);
                 o.open(s.volume);
                 made = o;
             } catch (IOException | RuntimeException e) {
@@ -509,9 +517,55 @@ final class AirPlay {
             + Math.round(s.volume) + "%");
         lastCounts = new long[3];
         shown();
+        made.shape(shape);
         tell(true, s.name, "", false);
         MAIN.removeCallbacks(TICK);
         MAIN.postDelayed(TICK, TICK_MS);
+    }
+
+    private static String chosenKey() {
+
+        synchronized (LOCK) {
+            return chosen != null ? chosen.key : "";
+        }
+    }
+
+    // The sound profile for the speaker in use, as JSON: gain, cut, bands,
+    // and the compressor's threshold, ratio and knee. {} for none
+    static void sound(String json) {
+
+        SoundShape.Want w = null;
+
+        try {
+
+            JSONObject a = new JSONObject(json);
+
+            if (a.length() > 0) {
+
+                JSONArray bands = a.optJSONArray("bands");
+
+                w = new SoundShape.Want();
+                w.gain = within(a.optDouble("gain", 0), -40, 12);
+                w.cut = within(a.optDouble("cut", 0), 0, 1000);
+                w.threshold = within(a.optDouble("threshold", 0), -100, 0);
+                w.ratio = within(a.optDouble("ratio", 1), 1, 20);
+                w.knee = within(a.optDouble("knee", 0), 0, 40);
+
+                for (int i = 0; i < w.bands.length && bands != null; i++) {
+                    w.bands[i] = within(bands.optDouble(i, 0), -12, 12);
+                }
+            }
+        } catch (JSONException e) {
+            return;
+        }
+
+        shape = w;
+
+        AirPlayOut o = out;
+
+        if (o != null) {
+            o.shape(w);
+        }
     }
 
     // The player told where the music goes now
@@ -523,6 +577,7 @@ final class AirPlay {
 
             o.put("on", on);
             o.put("name", name);
+            o.put("key", on ? chosenKey() : "");
             o.put("why", why);
             o.put("lost", lost);
         } catch (JSONException e) {

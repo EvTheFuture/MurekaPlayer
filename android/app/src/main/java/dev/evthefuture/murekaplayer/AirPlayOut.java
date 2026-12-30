@@ -203,6 +203,10 @@ final class AirPlayOut {
     private long pausedAt;
     private double heldAt;
 
+    // The sound profile, put on each block as it is sent, so a change is
+    // heard as soon as what is on its way already has been
+    private final SoundShape shape = new SoundShape(RATE);
+
     AirPlayOut(Owner owner, InetAddress host, int port, int latencyFrames) {
 
         this.owner = owner;
@@ -214,6 +218,11 @@ final class AirPlayOut {
 
         t.setDaemon(true);
         t.start();
+    }
+
+    // The sound profile from now on, null for none
+    void shape(SoundShape.Want want) {
+        shape.want(want);
     }
 
     // Reach the speaker. Waits for the network
@@ -465,6 +474,7 @@ final class AirPlayOut {
                     return;
                 }
 
+                shape.fresh();
                 begun = true;
                 s = session;
             }
@@ -753,6 +763,7 @@ final class AirPlayOut {
                 // on time rather than waited for: a speaker that was just
                 // connected lost the last of a short one in that wait
                 Arrays.fill(pcm, (byte) 0);
+                shape.block(pcm, RaopSession.FRAMES);
                 quiet(s, frame);
                 return true;
             }
@@ -784,6 +795,7 @@ final class AirPlayOut {
 
             ringOut += RaopSession.FRAMES;
             lock.notifyAll();
+            shape.block(pcm, RaopSession.FRAMES);
             return true;
         }
     }

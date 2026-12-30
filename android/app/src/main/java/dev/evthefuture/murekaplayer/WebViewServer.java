@@ -128,7 +128,7 @@ final class WebViewServer {
         "queueJump", "queueMove", "queueRemove", "rate", "rateKey", "readPlaylists", "readPlays",
         "reconnect", "refresh", "repeat", "rescan", "retryAnswer", "roomChoice", "seek", "seekBy",
         "seenStubs", "setAskAnswer", "setAskResume", "setBadges", "setById", "setControls", "setSort",
-        "sets", "setsFold", "shuffle", "skipUnplug", "smart", "songAction", "soundLive", "soundPick",
+        "sets", "setsFold", "shuffle", "skipUnplug", "smart", "songAction", "soundLive", "soundPick", "soundSpeaker",
         "startHotspotHelper", "stats", "stop", "stopPlays", "stopWork", "syncBeep", "sysVolume",
         "sysVolumeButtons", "sysVolumeFine", "sysVolumeNudge", "toPlaylist", "toastUndo", "together",
         "togetherJoin", "togetherRename", "togetherRooms", "togetherSettings", "toggle", "trimFade",
