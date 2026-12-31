@@ -1179,6 +1179,13 @@ final class PlayerWeb {
             }
         }
 
+        // The playing song faded out on the speaker over some seconds.
+        // Where it ends, as JSON
+        @JavascriptInterface
+        public String airPlayFade(double seconds) {
+            return onMureka ? AirPlay.fade(seconds) : "{}";
+        }
+
         // The sound profile for the AirPlay speaker, {} for none
         @JavascriptInterface
         public void airPlaySound(String json) {

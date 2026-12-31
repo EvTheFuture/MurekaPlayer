@@ -803,7 +803,7 @@ final class AirPlay {
 
             if (Mureka.isUrl(url)) {
                 o.play(url, a.optString("title", ""), a.optString("artist", ""), a.optDouble("at", 0),
-                    a.optBoolean("follows", false));
+                    a.optBoolean("follows", false), a.optLong("id", 0), a.optDouble("rise", 0));
             }
         } catch (JSONException e) {
             // Nothing that can be played
@@ -842,6 +842,29 @@ final class AirPlay {
         }
     }
 
+    // What is sent from now on faded out over some seconds. Which play ends
+    // then and where in it, as JSON, {} with nothing to fade
+    static String fade(double seconds) {
+
+        AirPlayOut o = out;
+        AirPlayOut.Now n = o != null ? o.fade(within(seconds, 0, 60)) : null;
+        JSONObject a = new JSONObject();
+
+        if (n == null) {
+            return "{}";
+        }
+
+        try {
+
+            a.put("id", n.id);
+            a.put("at", n.at);
+        } catch (JSONException e) {
+            return "{}";
+        }
+
+        return a.toString();
+    }
+
     // Quiet, and the place heard last
     static double pause() {
 
@@ -874,6 +897,7 @@ final class AirPlay {
             long[] counts = o.counts();
 
             a.put("url", n.url);
+            a.put("id", n.id);
             a.put("at", n.at - (n.waiting ? 0 : late / 1000.0));
             a.put("from", n.from);
             a.put("going", n.going);

@@ -94,6 +94,9 @@ final class AirPlayOut {
 
         String url = "";
 
+        // Which play it is, as numbered by who asked for it
+        long id;
+
         // Seconds into the song. Before from, the song has not begun to be
         // heard yet. It moves on by itself when going
         double at;
@@ -103,6 +106,9 @@ final class AirPlayOut {
     }
 
     private static final int RATE = RaopSession.RATE;
+
+    // A song called off before any of it was heard fades out this fast
+    private static final double FADE_UNHEARD_SEC = 0.1;
 
     // Sound decoded ahead, and how much there has to be to begin
     private static final int AHEAD = RATE * 8;
@@ -142,6 +148,12 @@ final class AirPlayOut {
         // Frames of it decoded, and whether it was read a second time
         volatile long given;
         boolean again;
+
+        // Which play it is, how many of its first frames fade in, and
+        // whether it was faded out before its end, with no more to come
+        long id;
+        int rise;
+        boolean cut;
 
         Item(Mp3Song song, long from, long to, int fade, String title, String artist) {
 
@@ -202,6 +214,11 @@ final class AirPlayOut {
     private float volume = 50;
     private long pausedAt;
     private double heldAt;
+
+    // The frame of the stream the next block has, and where in the ring a
+    // fade out ends
+    private long headFrame;
+    private long fadeEnd;
 
     // The sound profile, put on each block as it is sent, so a change is
     // heard as soon as what is on its way already has been
@@ -357,11 +374,81 @@ final class AirPlayOut {
     }
 
     // Play a song from a place in it. When it follows the one before, that
-    // one is heard to its end first, otherwise the speaker goes quiet at
-    // once and starts here
+    // one is heard to its end first, or to the end of its fade, otherwise
+    // the speaker goes quiet at once and starts here
     void play(String url, String title, String artist, double at, boolean follows) {
+        play(url, title, artist, at, follows, 0, 0);
+    }
 
-        play(new Item(song(url), Math.max(0, Math.round(at * RATE)), -1, 0, title, artist), at, follows);
+    // The same with a number of its own, told back in now, and faded in
+    // over this many seconds
+    void play(String url, String title, String artist, double at, boolean follows, long id, double rise) {
+
+        Item item = new Item(song(url), Math.max(0, Math.round(at * RATE)), -1, 0, title, artist);
+
+        item.id = id;
+        item.rise = (int) Math.round(Math.max(0, Math.min(60, rise)) * RATE);
+        play(item, at, follows);
+    }
+
+    // What is sent from now on fades out over this many seconds, and then
+    // no more of it comes. What is on its way is heard first as it is. A
+    // song told to follow is heard as the fade ends. Answers which play
+    // ends then and at which place in it, or null with nothing to fade
+    Now fade(double seconds) {
+
+        synchronized (lock) {
+
+            if (closed || !playing || !begun || wanted == null || wanted.to >= 0 || marks.isEmpty()) {
+                return null;
+            }
+
+            // One that is on already goes on to its end, with what was to
+            // follow it left out
+            boolean on = fadeEnd > ringOut;
+            Mark last = marks.get(marks.size() - 1);
+            RaopSession s = session;
+            boolean unheard = s != null && s.frameHeard() < last.frame;
+            double sec = Math.max(0, unheard ? Math.min(FADE_UNHEARD_SEC, seconds) : seconds);
+            long want = on ? fadeEnd - ringOut : Math.round(sec * RATE);
+            long count = Math.min(want, ringIn - ringOut) / RaopSession.FRAMES * RaopSession.FRAMES;
+            long end = ringOut + count;
+
+            for (long i = 0; i < count && !on; i++) {
+
+                int at = (int) ((ringOut + i) % (ring.length / 2)) * 2;
+                double share = (count - i) / (double) count;
+
+                ring[at] = (short) Math.round(ring[at] * share);
+                ring[at + 1] = (short) Math.round(ring[at + 1] * share);
+            }
+
+            Item item = last.item;
+            long place = last.place + (last.still ? 0 : headFrame - last.frame) + count;
+
+            for (Mark r : ringMarks) {
+
+                if (r.frame < end) {
+
+                    item = r.item;
+                    place = r.place + end - r.frame;
+                }
+            }
+
+            ringMarks.removeIf(r -> r.frame >= end);
+            ringIn = end;
+            fadeEnd = end;
+            items.clear();
+            wanted.cut = true;
+            lock.notifyAll();
+
+            Now n = new Now();
+
+            n.id = item.id;
+            n.url = item.song.url;
+            n.at = place / (double) RATE;
+            return n;
+        }
     }
 
     // A piece of a song, from one place in it to another and then quiet,
@@ -410,6 +497,10 @@ final class AirPlayOut {
     // What is left of a song that is on its way, in frames. Called with lock
     private long restOf(Item item) {
 
+        if (item.cut) {
+            return 0;
+        }
+
         long total = item.song.samples();
 
         if (total < 0) {
@@ -440,6 +531,7 @@ final class AirPlayOut {
         marks.clear();
         ringMarks.clear();
         ringOut = ringIn;
+        fadeEnd = ringIn;
         lock.notifyAll();
     }
 
@@ -719,8 +811,10 @@ final class AirPlayOut {
                 continue;
             }
 
-            if (item != null) {
-                play(item.song.url, item.title, item.artist, Math.max(0, at.url.equals(item.song.url) ? at.at : 0), false);
+            // One faded out is over, what comes after it is still to come
+            if (item != null && !item.cut) {
+                play(item.song.url, item.title, item.artist, Math.max(0, at.url.equals(item.song.url) ? at.at : 0), false,
+                    item.id, 0);
             }
 
             return;
@@ -794,6 +888,7 @@ final class AirPlayOut {
             }
 
             ringOut += RaopSession.FRAMES;
+            headFrame = frame + RaopSession.FRAMES;
             lock.notifyAll();
             shape.block(pcm, RaopSession.FRAMES);
             return true;
@@ -860,6 +955,7 @@ final class AirPlayOut {
             }
 
             n.url = item.song.url;
+            n.id = item.id;
             n.at = heldAt;
             n.from = heldAt;
 
@@ -884,6 +980,7 @@ final class AirPlayOut {
             }
 
             n.url = m.item.song.url;
+            n.id = m.item.id;
             n.from = m.item.from / (double) RATE;
             n.at = (m.place + (m.still ? 0 : heard - m.frame)) / (double) RATE;
             n.going = !m.still;
@@ -1249,7 +1346,10 @@ final class AirPlayOut {
 
             for (int i = from * 2; i < (from + count) * 2; i++) {
 
-                ring[at] = item.fade > 0 ? faded(pcm[i], left - (i / 2 - from), item.fade) : pcm[i];
+                long k = item.given + i / 2 - from;
+                short v = k < item.rise ? (short) Math.round(pcm[i] * (double) k / item.rise) : pcm[i];
+
+                ring[at] = item.fade > 0 ? faded(v, left - (i / 2 - from), item.fade) : v;
                 at = at + 1 == ring.length ? 0 : at + 1;
             }
 

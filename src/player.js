@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.36";
+    const VERSION = "2.1.0.37";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -28717,6 +28717,14 @@
             return;
         }
 
+        // On an AirPlay speaker the app fades it in, the song silent here
+        if (airPlayOn) {
+
+            airPlayRise = ms;
+            applyCarAudioVolume();
+            return;
+        }
+
         // Silent for the seconds set first, over the stutter Safari may make
         // as the song comes back, then the ramp
         const hush = hushSeconds(settings.fadeResumeHushSec);
@@ -28823,6 +28831,16 @@
 
         if (!len || !audio || !audio.src || audio.paused || readyFade) {
 
+            seekToTime(t);
+            free();
+            return;
+        }
+
+        // On an AirPlay speaker the app does the fades, and the place there
+        // is as told once the sound comes
+        if (airPlayOn) {
+
+            airPlayRise = airPlayFadeOut(len) ? len : 0;
             seekToTime(t);
             free();
             return;
@@ -29071,6 +29089,14 @@
 
         if (!(ms > 0) || !audio || !audio.src || audio.paused) {
 
+            then();
+            return;
+        }
+
+        // The speaker's sound fades out there, with the new song after it
+        if (airPlayOn) {
+
+            airPlayFadeOut(ms);
             then();
             return;
         }
@@ -47546,12 +47572,24 @@
     let airPlayUrl = "";
     let airPlayFrom = 0;
     let airPlayEndedAt = 0;
-    let airPlayAgain = false;
 
-    // How long that song was, and the one still heard at the speaker after
-    // the next was sent to follow it, so the next one's start is known
+    // Each song sent has a number, which the app tells the speaker's place
+    // with, as the same song may be sent anew from another place
+    let airPlayId = 0;
+
+    // How long that song was, or where its fade out ends, its number, and
+    // the one still heard at the speaker after the next was sent to follow
+    // it, so the next one's start is known
     let airPlayEndedLen = 0;
+    let airPlayEndedId = 0;
     let airPlayLast = null;
+
+    // The song faded out on the speaker, over how long in ms, until what
+    // comes after it is sent, and the fade in the next one sent begins with
+    let airPlayFaded = 0;
+    let airPlayFadeTimer = 0;
+    let airPlayRise = 0;
+    const AIR_PLAY_FADE_LOOK_MS = 3000;
 
     // Since when the song here stands still with the speaker still on, and
     // for how long at most, longer when it ended with none after it
@@ -47623,6 +47661,8 @@
         airPlayPoint = null;
         airPlayGoing = false;
         airPlayUrl = "";
+        airPlayFaded = 0;
+        airPlayRise = 0;
         clearInterval(airPlayTimer);
         airPlayTimer = 0;
 
@@ -47690,8 +47730,42 @@
         }
     }
 
+    // The playing song faded out on the speaker. What is on its way there is
+    // heard first, a second or two, then the fade, and right after it what
+    // is sent next. So the switch itself goes on at once here. Answers
+    // whether there was something to fade
+    function airPlayFadeOut(ms) {
+
+        if (!airPlayLeads() || airPiece || typeof window.MurekaHost.airPlayFade !== "function") {
+            return false;
+        }
+
+        const r = airPlayRead("airPlayFade", ms / 1000);
+
+        if (typeof r.at !== "number") {
+            return false;
+        }
+
+        dbgLog("AirPlay", "fades out over " + (ms / 1000) + " s, quiet at " + dbgNum(r.at));
+        airPlayEndedAt = Date.now();
+        airPlayEndedLen = r.at;
+        airPlayEndedId = r.id;
+        airPlayFaded = ms;
+
+        // Nothing came of the switch and the song goes on: at the speaker
+        // too
+        clearTimeout(airPlayFadeTimer);
+        airPlayFadeTimer = setTimeout(function () {
+
+            if (airPlayFaded && airPlayLeads() && !airPlayUnsent() && audio.readyState > 2 && !audio.seeking) {
+                airPlaySend(true);
+            }
+        }, AIR_PLAY_FADE_LOOK_MS);
+        return true;
+    }
+
     // The playing song sent from where its clock is. Joined to the one
-    // before when that ended by itself
+    // before when that ended by itself or was faded out
     function airPlaySend(follows) {
 
         if (!airPlayOn || !currentSong || !audio) {
@@ -47701,12 +47775,15 @@
         const url = songUrl(currentSong);
         const at = isFinite(audio.currentTime) ? audio.currentTime : 0;
 
-        // The same song once more: what the app says is of the round before
-        // until its place is a new one
+        const rise = airPlayRise;
+
         airPieceOver(true);
-        airPlayAgain = follows && url === airPlayUrl;
-        airPlayLast = follows && !airPlayAgain && airPlayEndedLen > 0 ? { url: airPlayUrl, length: airPlayEndedLen } : null;
+        airPlayLast = follows && airPlayEndedLen > 0 ? { id: airPlayEndedId, length: airPlayEndedLen } : null;
         airPlayUrl = url;
+        airPlayId += 1;
+        airPlayEndedAt = 0;
+        airPlayFaded = 0;
+        airPlayRise = 0;
         airPlayFrom = at;
         airPlayGoing = true;
         airPlayStillAt = 0;
@@ -47718,13 +47795,16 @@
                 title: String(currentSong.title || ""),
                 artist: String(currentSong.stage_name || (currentSong.user && currentSong.user.stage_name) || ""),
                 at: at,
-                follows: follows
+                follows: follows,
+                id: airPlayId,
+                rise: rise / 1000
             }));
         } catch (e) {
             dbgLog("AirPlay", "the app did not take the song, " + errText(e));
         }
 
-        dbgLog("AirPlay", (follows ? "the next song follows, " : "sent from " + dbgNum(at) + ", ") + String(currentSong.title || ""));
+        dbgLog("AirPlay", (follows ? "the next song follows, " : "sent from " + dbgNum(at) + ", ") + String(currentSong.title || "")
+            + (rise ? ", faded in over " + (rise / 1000) + " s" : ""));
         airPlayLook();
     }
 
@@ -47740,7 +47820,8 @@
 
             airPlayStillAt = airPlayStillAt || Date.now();
 
-            if (Date.now() - airPlayStillAt > (audio && audio.ended ? AIR_PLAY_LAST_MS : AIR_PLAY_STILL_MS)) {
+            // A song or its fade out is let play to its end
+            if (Date.now() - airPlayStillAt > (audio && audio.ended || airPlayFaded ? AIR_PLAY_LAST_MS + airPlayFaded : AIR_PLAY_STILL_MS)) {
                 airPlayQuiet();
             }
 
@@ -47751,16 +47832,8 @@
 
         const p = airPlayRead("airPlayNow");
 
-        if (airPlayAgain && p.url === airPlayUrl && p.at > airPlayFrom + 5) {
-
-            airPlayPoint = null;
-            return;
-        }
-
-        airPlayAgain = false;
-
         if (typeof p.at === "number") {
-            airPlayPoint = { url: p.url, at: p.at, from: p.from, going: p.going === true, waiting: p.waiting === true, page: performance.now() };
+            airPlayPoint = { id: p.id, at: p.at, from: p.from, going: p.going === true, waiting: p.waiting === true, page: performance.now() };
         }
     }
 
@@ -47774,7 +47847,7 @@
         // the last one, still heard, and the next begins as that ends
         if (airPlayUnsent()) {
 
-            const last = p && !p.waiting && p.url === airPlayUrl && Date.now() - airPlayEndedAt < AIR_PLAY_JOIN_MS ? p : null;
+            const last = p && !p.waiting && p.id === airPlayEndedId && Date.now() - airPlayEndedAt < AIR_PLAY_JOIN_MS + airPlayFaded ? p : null;
             const left = last ? airPlayEndedLen - last.at - (last.going ? (performance.now() - last.page) / 1000 : 0) : AIR_PLAY_GUESS_S;
 
             return raw ? -Math.max(0.1, left) : 0;
@@ -47787,9 +47860,9 @@
             const now = p.at + (p.going ? (performance.now() - p.page) / 1000 : 0);
 
             // The song before still heard, this one begins as it ends
-            if (p.url === airPlayUrl) {
+            if (p.id === airPlayId) {
                 at = now;
-            } else if (airPlayLast && p.url === airPlayLast.url) {
+            } else if (airPlayLast && p.id === airPlayLast.id) {
                 at = Math.min(airPlayFrom, airPlayFrom - (airPlayLast.length - now));
             }
         }
@@ -47799,6 +47872,12 @@
 
     function airPlayUnsent() {
         return airPlayGoing && !!currentSong && airPlayUrl !== "" && songUrl(currentSong) !== airPlayUrl;
+    }
+
+    // Whether what is sent now is heard right after the one before: that
+    // ended by itself a moment ago, or fades out
+    function airPlayJoins() {
+        return airPlayGoing && (airPlayFaded > 0 || Date.now() - airPlayEndedAt < AIR_PLAY_JOIN_MS && audio.currentTime < 1);
     }
 
     // Whether the song's place is the speaker's to tell
@@ -47811,10 +47890,11 @@
     function installAirPlay(on) {
 
         // Fetched as it loads here, not first when it plays. Another song
-        // asked for in the middle of one, the speaker is quiet at once
+        // asked for in the middle of one, the speaker is quiet at once,
+        // unless the one there fades out
         on("loadstart", function () {
 
-            if (airPlayOn && airPlayGoing && Date.now() - airPlayEndedAt > AIR_PLAY_JOIN_MS) {
+            if (airPlayOn && airPlayGoing && !airPlayFaded && Date.now() - airPlayEndedAt > AIR_PLAY_JOIN_MS) {
                 airPlayQuiet();
             }
 
@@ -47837,7 +47917,7 @@
                 return;
             }
 
-            const joined = airPlayGoing && Date.now() - airPlayEndedAt < AIR_PLAY_JOIN_MS && audio.currentTime < 1;
+            const joined = airPlayJoins();
 
             // On after a wait for more of the file: the speaker has its own
             if (!joined && airPlayGoing && airPlayUrl === songUrl(currentSong)
@@ -47845,14 +47925,13 @@
                 return;
             }
 
-            airPlayEndedAt = 0;
             airPlaySend(joined);
         });
 
         on("seeked", function () {
 
             if (airPlayOn && airPlayGoing && !audio.paused && !isPriming()) {
-                airPlaySend(false);
+                airPlaySend(airPlayJoins());
             }
         });
 
@@ -47862,6 +47941,7 @@
 
                 airPlayEndedAt = Date.now();
                 airPlayEndedLen = isFinite(audio.duration) ? audio.duration : 0;
+                airPlayEndedId = airPlayId;
             }
         });
 
@@ -47883,6 +47963,7 @@
 
         airPlayGoing = false;
         airPlayPoint = null;
+        airPlayFaded = 0;
 
         try {
             return Number(window.MurekaHost.airPlayPause());
@@ -47894,7 +47975,7 @@
     function airPlayStop() {
 
         const p = airPlayRead("airPlayNow");
-        const here = p.url === airPlayUrl && !p.waiting && !(airPlayAgain && p.at > airPlayFrom + 5);
+        const here = p.id === airPlayId && !p.waiting;
         const at = airPlayQuiet();
 
         if (audio && isFinite(audio.currentTime)) {
@@ -65749,7 +65830,8 @@
         }
 
         playbackPage.appendChild(makeLabel("Fades"));
-        playbackPage.appendChild(makeHint("The fade outs: the playing song fades out before another one starts, for each way of switching that is on, over its own seconds. The fade in: a paused song comes up softly when it plays on. Typed, a value can be as fine as 0.25. Browsers playing the music fade along."));
+        playbackPage.appendChild(makeHint("The fade outs: the playing song fades out before another one starts, for each way of switching that is on, over its own seconds. The fade in: a paused song comes up softly when it plays on. Typed, a value can be as fine as 0.25. Browsers playing the music fade along."
+            + (airPlayOffered() ? " On an AirPlay speaker a fade out begins a second or two after the tap, once the sound on its way there has played, and a browser playing along is quiet until the next song." : "")));
         playbackPage.appendChild(withHint(fadeReadyRow, "Fades the playing song out before a song still being made, asked to play as soon as it is ready, or a new song played now from the question that offers new songs."));
         playbackPage.appendChild(withHint(fadeTapRow, "Fades the playing song out before a song tapped in the list or the queue, here or in the web view, and before Next and Previous on the screen."));
         playbackPage.appendChild(withHint(fadeSwipeRow, "Fades the playing song out at a swipe on the cover, here or in the web view. The fade out starts as the cover glides."));

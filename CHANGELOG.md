@@ -4,6 +4,15 @@
 
 In development.
 
+- **Fades on AirPlay speakers.** The fades under Settings, Playback now
+  work over AirPlay too: the playing song fades out before another one,
+  for each way of switching that has a fade on, a paused song comes up
+  softly as it plays on, and lyrics turned by a finger fade out and in
+  again at the new line. The next song begins right where the fade ends,
+  without the two seconds of silence a switch otherwise has there. A
+  fade out begins once the sound on its way to the speaker has played, a
+  second or two after the tap. With a fade off, the speaker goes quiet
+  at once as before. (2.1.0.37)
 - **Sound profiles on AirPlay speakers.** The equalizer, bass cut, compressor
   and volume of a sound profile now work over AirPlay too. The app decodes the
   songs itself there and sent them as they were, past the player's sound
