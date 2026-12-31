@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.37";
+    const VERSION = "2.1.0.38";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -83855,8 +83855,9 @@
     // new take on it. Read from Mureka, the form as it was comes back with
     // Undo
     // A song as Mureka has it, read into the form's fields: title, lyrics,
-    // style, model and voice. Null when it could not be read
-    async function createSongForm(song) {
+    // style, model and voice. Null when it could not be read. alone: the
+    // song itself is to be remixed, so what it was a remix of is not needed
+    async function createSongForm(song, alone) {
 
         const data = await createRun("Reading the song from Mureka", function () {
             return createGet("/api/pgc/song/detail?song_id=" + encodeURIComponent(song.song_id));
@@ -83925,6 +83926,10 @@
 
         if (restored) {
             createFromRestore(restored, changes);
+        }
+
+        if (alone) {
+            return { changes: changes, style: changes.style, lyrics: changes.lyrics, instrumental: changes.kind === "instrumental" };
         }
 
         // A remix takes along the song it remixed, an uploaded one or one on
@@ -84188,6 +84193,10 @@
         return null;
     }
 
+    // The lyrics and style last put in the form from a song. Unchanged
+    // since, they give way to those of the next song chosen to remix
+    let createFilled = { lyrics: "", style: "" };
+
     async function createFromSong(song) {
 
         const before = Object.assign({}, loadCreateDraft());
@@ -84260,6 +84269,7 @@
         }
 
         changeCreateDraft(read.changes);
+        createFilled = { lyrics: createDraft.lyrics, style: createDraft.style };
         setCreateNote("From \"" + (song.title || "the song") + "\"" + (read.style ? "" : ", Mureka gave no style") + (read.instrumental || read.lyrics ? "" : ", no lyrics")
             + (read.remix ? (read.remixed ? ", remixing " + (read.changes.remixName || "the same uploaded song")
             : ", a remix, but Mureka does not say of which song. Remixes made from now on, here or on Mureka's site, are remembered") : ""),
@@ -84279,8 +84289,8 @@
     }
 
     // From a song's menu: the song itself remixed in Create, as when picked
-    // from the library there, its part chosen first. The rest of the form
-    // stays as it was
+    // from the library there, its part chosen first. Its lyrics, style and
+    // voice take the place of what the form had, which Undo brings back
     function remixFromSongMenu(song) {
 
         if (createBusy) {
@@ -84296,7 +84306,7 @@
         }
 
         openCreate();
-        createUseResource(Object.assign(createLibrarySongOf(song), { via: "library" }), null, true);
+        createUseResource(Object.assign(createLibrarySongOf(song), { via: "library", whole: true }), null, true);
     }
 
     // ---- The page on the phone ----
@@ -86015,6 +86025,14 @@
         }
     }
 
+    // One of the account's own songs by its id, or null
+    function createOwnSong(id) {
+
+        return hostFindSong(id) || (ownLibrary().songs || []).find(function (x) {
+            return String(x.song_id) === String(id);
+        }) || null;
+    }
+
     // The part of an uploaded song to remix, chosen in the trimmer, with
     // the same waveform and the same precision as a trim. Answers the start
     // and end in ms, null when closed without one
@@ -86028,9 +86046,7 @@
         createRemixConfig();
 
         // A library song opens as itself, its stored copy and waveform used
-        const own = res.kind === "song" ? (hostFindSong(res.id) || (ownLibrary().songs || []).find(function (x) {
-            return String(x.song_id) === String(res.id);
-        }) || null) : null;
+        const own = res.kind === "song" ? createOwnSong(res.id) : null;
 
         return new Promise(function (resolve) {
 
@@ -86052,8 +86068,11 @@
         });
     }
 
-    // The song to remix made ready, its style taken when none is written.
-    // range: the part, from the web view; pickHere: chosen here first
+    // The song to remix made ready. A library song's lyrics and style are
+    // taken along: all of the form with res.whole, as from the song's menu,
+    // else only where nothing was written by hand. An uploaded song has a
+    // style only. range: the part, from the web view; pickHere: chosen here
+    // first
     async function createUseResource(res, range, pickHere) {
 
         if (!range && pickHere && res.url && res.ms > 0) {
@@ -86076,6 +86095,20 @@
             return false;
         }
 
+        const before = Object.assign({}, loadCreateDraft());
+        const was = before.remixSource;
+        const free = function (field) {
+
+            const text = loadCreateDraft()[field];
+
+            return !text.trim() || text === createFilled[field];
+        };
+
+        // Another part of the same song leaves the form's words alone
+        const again = !!was && was.kind === "song" && String(was.id) === String(res.id);
+        const own = res.kind === "song" && (res.whole || !again && (free("lyrics") || free("style"))) ? createOwnSong(res.id) : null;
+        const read = own ? await createSongForm(own, true) : null;
+
         const d = loadCreateDraft();
         const changes = {
             remix: used.remix,
@@ -86085,11 +86118,30 @@
             remixVia: CREATE_REMIX_VIA.indexOf(res.via) >= 0 ? res.via : (res.kind === "song" ? "library" : "resources")
         };
 
-        if (!d.style.trim() && used.style) {
+        const style = read && read.style || used.style;
+        const lyrics = read ? read.lyrics : "";
 
-            changes.style = used.style;
-            changes.stylePromptId = "";
-            changes.stylePromptText = "";
+        if (style && (res.whole && read || (again ? !d.style.trim() : free("style")))) {
+
+            changes.style = style;
+            changes.stylePromptId = read && read.style ? read.changes.stylePromptId : "";
+            changes.stylePromptText = read && read.style ? read.changes.stylePromptText : "";
+        }
+
+        if (read && (res.whole || lyrics && free("lyrics"))) {
+
+            changes.lyrics = lyrics;
+        }
+
+        // From the song's menu the form is for this song alone
+        if (res.whole && read) {
+
+            for (const k of ["kind", "voice", "characterId", "characterName"]) {
+
+                if (read.changes[k] !== undefined) {
+                    changes[k] = read.changes[k];
+                }
+            }
         }
 
         // The title as Mureka's own page names a remix, put in while none
@@ -86097,17 +86149,39 @@
         // stands. A title written by hand is kept
         const title = createRemixTitle(used);
 
-        if (title && (!d.title.trim() || (d.remixTitle && d.title === d.remixTitle))) {
+        if (title && (res.whole || !d.title.trim() || (d.remixTitle && d.title === d.remixTitle))) {
 
             changes.title = title;
             changes.remixTitle = title;
         }
 
+        const keptLyrics = !!read && !res.whole && !!lyrics && !free("lyrics") && d.lyrics !== lyrics;
+        const keptStyle = !!read && !res.whole && !!read.style && !free("style") && d.style !== read.style;
+
         changeCreateDraft(changes);
+
+        for (const k of ["lyrics", "style"]) {
+
+            if (changes[k] !== undefined) {
+                createFilled[k] = createDraft[k];
+            }
+        }
+
         setCreateNote("Remixing " + (used.name || "the song")
             + (used.cut ? ", its first " + Math.round(used.remix.trim_end_ms / 60000) + " minutes, as far as Mureka goes" : "")
             + (range ? ", from " + trimTimeText(used.remix.trim_start_ms / 1000) + " to " + trimTimeText(used.remix.trim_end_ms / 1000) : "")
-            + (used.style ? "\nMureka hears: " + used.style : ""));
+            + (own && !read ? "\nIts lyrics and style could not be read from Mureka, the form has what it had before" : "")
+            + (keptLyrics ? "\nThe lyrics written in the form are kept" : "")
+            + (keptStyle ? "\nThe style written in the form is kept" : "")
+            + (used.style ? "\nMureka hears: " + used.style : ""), !!own && !read);
+
+        if (changes.lyrics !== undefined || read && changes.style !== undefined) {
+
+            showToast("The form has the song's " + (changes.lyrics && changes.style ? "lyrics and style" : (changes.lyrics ? "lyrics" : "style")),
+                true, createUndoOf(function () {
+                    changeCreateDraft(before);
+                }));
+        }
 
         return true;
     }
@@ -87878,7 +87952,9 @@
             };
 
             if (a.kind === "song") {
+
                 res.kind = "song";
+                res.whole = a.whole === true;
             }
 
             // A song just uploaded from the web view, kept as sent from there
@@ -133271,7 +133347,7 @@
         const song = x.kind === "song";
         const use = function (range) {
 
-            const ask = { op: "use", id: x.id, title: x.title, ms: x.ms, url: x.url || "", kind: song ? "song" : "", via: x.via || "" };
+            const ask = { op: "use", id: x.id, title: x.title, ms: x.ms, url: x.url || "", kind: song ? "song" : "", via: x.via || "", whole: x.whole === true };
 
             if (range) {
 
@@ -134756,8 +134832,9 @@
                     openCreatePop();
                     crAsk({ op: "librarySong", id: m.id }).then(function (r) {
 
+                        // Its lyrics and style with it, in place of the form's
                         if (r && r.ok && r.item) {
-                            crRemixPart(r.item, null);
+                            crRemixPart(Object.assign({}, r.item, { whole: true }), null);
                         } else {
                             toast(r && r.why ? r.why : "The song could not be remixed", "");
                         }

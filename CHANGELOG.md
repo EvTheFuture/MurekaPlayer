@@ -4,6 +4,14 @@
 
 In development.
 
+- **Remix brings the song's lyrics and style.** Remix in a song's menu
+  left the form in Create as it was, with the lyrics and style of
+  whatever was there before. It now puts the song's own title, lyrics,
+  style and voice there, with Undo to get the form back. A library song
+  chosen inside Create brings its lyrics and style too, where nothing
+  was written by hand; what was is kept, and the page says so. Choosing
+  another part of the same song leaves the words alone. The same in the
+  web view. (2.1.0.38)
 - **Fades on AirPlay speakers.** The fades under Settings, Playback now
   work over AirPlay too: the playing song fades out before another one,
   for each way of switching that has a fade on, a paused song comes up

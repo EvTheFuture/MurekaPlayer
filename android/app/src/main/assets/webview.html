@@ -41680,7 +41680,7 @@
         const song = x.kind === "song";
         const use = function (range) {
 
-            const ask = { op: "use", id: x.id, title: x.title, ms: x.ms, url: x.url || "", kind: song ? "song" : "", via: x.via || "" };
+            const ask = { op: "use", id: x.id, title: x.title, ms: x.ms, url: x.url || "", kind: song ? "song" : "", via: x.via || "", whole: x.whole === true };
 
             if (range) {
 
@@ -43165,8 +43165,9 @@
                     openCreatePop();
                     crAsk({ op: "librarySong", id: m.id }).then(function (r) {
 
+                        // Its lyrics and style with it, in place of the form's
                         if (r && r.ok && r.item) {
-                            crRemixPart(r.item, null);
+                            crRemixPart(Object.assign({}, r.item, { whole: true }), null);
                         } else {
                             toast(r && r.why ? r.why : "The song could not be remixed", "");
                         }
