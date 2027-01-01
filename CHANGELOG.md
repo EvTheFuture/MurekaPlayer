@@ -4,6 +4,15 @@
 
 In development.
 
+- **The web view shows where the music plays, also when this browser is
+  muted.** With No music in this browser chosen, once and then kept,
+  only that choice was lit, so nothing told that the music played over
+  AirPlay or on the Android device. The place it plays is now lit either
+  way, and the muted browser has a small mark of its own: a bar under
+  its icon on a computer, a small crossed speaker beside the place on a
+  phone. A tap on it again lets the browser play. The dot for media keys
+  on this computer follows the music too, to the AirPlay speaker while
+  it plays there. (2.1.0.39)
 - **Remix brings the song's lyrics and style.** Remix in a song's menu
   left the form in Create as it was, with the lyrics and style of
   whatever was there before. It now puts the song's own title, lyrics,

@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.38";
+    const VERSION = "2.1.0.39";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -92377,12 +92377,31 @@
         opacity: 0.35;
     }
 
-    /* Media keys on this computer: a dot on the Bluetooth choice */
     #sound button {
         position: relative;
     }
 
-    #soundPhone.keys::after {
+    /* This browser plays no music while the music plays elsewhere: the
+       place it plays is lit, and this one has a bar under its icon */
+    #sound button.mark {
+        color: var(--accent);
+    }
+
+    html:not(.phone) #sound button.mark::after {
+        content: "";
+        position: absolute;
+        left: 50%;
+        bottom: 5px;
+        width: 18px;
+        height: 3px;
+        margin-left: -9px;
+        border-radius: 2px;
+        background: var(--accent);
+    }
+
+    /* Media keys on this computer: a dot where the music they work plays,
+       the Android device or the AirPlay speaker */
+    #sound button.keys::before {
         content: "";
         position: absolute;
         top: 7px;
@@ -92394,7 +92413,7 @@
         box-shadow: 0 0 0 2px var(--card);
     }
 
-    #soundPhone.keys.on::after {
+    #sound button.keys.on::before {
         background: #111;
         box-shadow: 0 0 0 2px var(--accent);
     }
@@ -98993,6 +99012,39 @@
         display: none;
     }
 
+    /* No music in this browser, small at the corner of the place lit */
+    html.phone #sound:not(.open),
+    html.phone #soundNow {
+        position: relative;
+    }
+
+    html.phone #sound:not(.open) #soundNone.mark,
+    html.phone #soundNow .nowMark {
+        display: flex;
+        position: absolute;
+        right: 0;
+        bottom: 1px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: var(--bg);
+        color: var(--accent);
+        pointer-events: none;
+    }
+
+    html.phone #bottom #soundNone.mark .ico,
+    html.phone #bottom #soundNow .nowMark .ico {
+        width: 13px;
+        height: 13px;
+        margin: auto;
+    }
+
+    html.phone #bottom #sound.open #soundNone.mark .ico {
+        width: 22px;
+        height: 22px;
+        margin: 0;
+    }
+
     /* Lit while the music is on an AirPlay speaker, as in the app's header.
        The other choices are grey, the menu open or not */
     html.phone #sound:not(.open) #soundAir.on,
@@ -99050,6 +99102,19 @@
     html.phone #sound.open button.on {
         background: var(--accent);
         color: #000;
+    }
+
+    html.phone #sound.open button.mark {
+        color: var(--accent);
+    }
+
+    html.phone #sound:not(.open) button.keys::before {
+        top: 4px;
+        right: 2px;
+        width: 7px;
+        height: 7px;
+        background: var(--accent);
+        box-shadow: 0 0 0 2px var(--bg);
     }
 
     /* The covers, with the mobile player's shading at the top and bottom
@@ -112576,11 +112641,18 @@
 
         const atSpeaker = !!(s && s.airPlay);
 
-        $("soundPhone").classList.toggle("on", (!carAudio || dual) && !atSpeaker && !localMute);
-        $("soundAir").classList.toggle("on", atSpeaker && !localMute);
+        // Where the music plays is lit, this browser quiet or not. Quiet,
+        // it has a small mark, and is lit only when the music is meant for
+        // browsers alone, so nothing else here could be
+        const elsewhere = !carAudio || dual || atSpeaker;
+
+        $("soundPhone").classList.toggle("on", (!carAudio || dual) && !atSpeaker);
+        $("soundAir").classList.toggle("on", atSpeaker);
         $("soundCar").classList.toggle("on", carAudio && !localMute);
-        $("soundNone").classList.toggle("on", localMute);
+        $("soundNone").classList.toggle("on", localMute && !elsewhere);
+        $("soundNone").classList.toggle("mark", localMute && elsewhere);
         $("soundNone").classList.toggle("off", alone && !localMute);
+        paintMute();
 
         if ($("sound").classList.contains("open")) {
             paintSoundNow();
@@ -115483,13 +115555,17 @@
         toast(on ? "The computer's media keys work the music on the phone while this page is open" : "Media keys on this computer off", "ok");
     }
 
-    // The choice in the Bluetooth popup, and its dot on the Bluetooth
-    // choice of where the music plays
+    // The choice in the Bluetooth popup, and its dot where the music the
+    // keys work plays
     function paintKeysHere() {
 
         $("btKeys").style.display = hasSession ? "" : "none";
         $("btKeysBox").checked = keysHere;
-        $("soundPhone").classList.toggle("keys", hasSession && keysHere);
+
+        const air = !!(state && state.airPlay);
+
+        $("soundPhone").classList.toggle("keys", hasSession && keysHere && !air);
+        $("soundAir").classList.toggle("keys", hasSession && keysHere && air);
     }
 
     $("btKeysBox").addEventListener("change", function () {
@@ -127305,18 +127381,33 @@
 
         $("sound").classList.toggle("air", can);
         airBtn.dataset.name = air ? "AirPlay, " + air : "AirPlay speakers";
-        airBtn.title = air ? "Music on the AirPlay speaker " + air + ", tap again for the speakers" : "AirPlay speakers";
+        airBtn.title = air ? "Music on the AirPlay speaker " + air + ", tap again for the speakers"
+            + (hasSession && keysHere ? ". Media keys on this computer are on" : "") : "AirPlay speakers";
         airBtn.setAttribute("aria-label", airBtn.title);
         setIcon(btn, bt ? "bluetooth" : "phone");
         btn.dataset.name = bt ? (name ? "Bluetooth, " + name : "Bluetooth") : "Android device";
         btn.title = (bt ? "Music on Bluetooth" + (name ? ", " + name : "") : "Music on the Android device")
             + ", tap again, hold or right click for its Bluetooth devices"
-            + (hasSession && keysHere ? ". Media keys on this computer are on" : "");
+            + (hasSession && keysHere && !air ? ". Media keys on this computer are on" : "");
         btn.setAttribute("aria-label", btn.title);
+        paintKeysHere();
+    }
+
+    // What the choice of no music in this browser does next: a tap again
+    // lets it play music
+    function paintMute() {
+
+        const btn = $("soundNone");
+
+        btn.dataset.name = localMute ? "Muted in this browser" : "No music in this browser";
+        btn.title = localMute ? "No music in this browser, tap again to let it play"
+            : "No music in this browser, the Android device and other browsers are left alone";
+        btn.setAttribute("aria-label", btn.title);
+        btn.setAttribute("aria-pressed", localMute ? "true" : "false");
     }
 
     // The icon of the choice made, in the button's place while the choices
-    // are open under it
+    // are open under it, with the mark of a quiet browser
     function paintSoundNow() {
 
         const now = $("sound").querySelector("button.on .ico");
@@ -127326,6 +127417,15 @@
 
         if (now) {
             $("soundNow").appendChild(now.cloneNode(true));
+        }
+
+        if ($("soundNone").classList.contains("mark")) {
+
+            const mark = document.createElement("span");
+
+            mark.className = "nowMark";
+            mark.appendChild($("soundNone").querySelector(".ico").cloneNode(true));
+            $("soundNow").appendChild(mark);
         }
     }
 
@@ -129302,6 +129402,20 @@
     });
 
     $("soundNone").addEventListener("click", function () {
+
+        // Quiet already: a tap again lets this browser play, started within
+        // the tap when the music is meant for browsers
+        if (localMute) {
+
+            setLocalMute(false);
+
+            if (state && state.carAudio) {
+                unlockAudio();
+            }
+
+            toast(state && state.carAudio ? "Music in this browser again" : "This browser can play music again", "note");
+            return;
+        }
 
         // Alone here, turning the sound off would leave nothing playing it
         if (!state || Number(state.clients) < 2) {
