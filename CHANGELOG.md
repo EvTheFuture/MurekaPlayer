@@ -4,6 +4,20 @@
 
 In development.
 
+- **Notifications opened are marked read.** One tapped in the player was
+  shown as read but not kept so, and the count on the bell stayed at
+  Mureka's own until Mark all read. The count now goes down with each
+  one opened, opening a song's comments marks all the notifications
+  about its comments read, whether from a notification or from the song,
+  and Mureka's own mark is cleared once none is left. (2.1.0.43)
+- **A Mureka tab behind another one stays silent in more cases.** A song
+  could still start there when the browser had stopped it without
+  telling, after a pause by a media key, or within 2 minutes. What
+  starts a song no longer matters: in a tab not in front nothing starts
+  by itself more than a minute after music was last heard or asked for
+  there, or at all after a pause by hand. Back in front after more than
+  a minute it waits for Play. The next song, Play on the lock screen or
+  a media key work as before, and so does the app. (2.1.0.43)
 - **Copy beside each address of the web view.** Under About, Open the
   web view, each address has a small icon to copy it, the one for
   wireless debugging too. In the web view it is copied in that browser,

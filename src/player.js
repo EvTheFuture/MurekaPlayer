@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.42";
+    const VERSION = "2.1.0.43";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -4332,16 +4332,25 @@
     // When a pause no one asked for stopped the song, 0 once it plays again
     let interruptedAt = 0;
 
-    // Safari plays an interrupted song on by itself, also in a tab out of
+    // When music here was last heard or asked for: the song's clock moving,
+    // a press or a key in the page, a media key, a new song to play once
+    // ready
+    let wantedAt = Date.now();
+
+    // A browser plays an interrupted song on by itself, also in a tab out of
     // view, as when Safari is opened again on another tab. Right after a
-    // short interruption that is wanted, later it is music out of nowhere
-    const SELF_PLAY_MS = 2 * 60 * 1000;
+    // short interruption that is wanted, later it is music out of nowhere.
+    // Longer for a play of the player's own, as a next song that took its
+    // time to load
+    const SELF_PLAY_MS = 60 * 1000;
+    const OWN_PLAY_MS = 3 * 60 * 1000;
 
     // True once such a song was paused again, until a play is asked for
     let selfPlayStopped = false;
 
     // How many times a play was asked for
     let playAsks = 0;
+    let playAsksSeen = 0;
 
     // A song loaded without starting it: the song after one deleted while
     // the player was paused. Kept to that song and for a short while, so a
@@ -18554,6 +18563,9 @@
         + ".mp-nf-item.unread .mp-nf-said{color:#eee}"
         + ".mp-nf-pic{flex:0 0 auto;width:44px;height:44px;border-radius:6px;object-fit:cover;background:#333}";
 
+    // The kinds about a comment: one written, and being mentioned in one
+    const NF_COMMENTS = /^(1002|2003|2004)$/;
+
     // When something was written, as a short time ago
     function commentAge(at) {
 
@@ -18639,7 +18651,7 @@
             box.className = "mp-nf-item" + (m.read ? "" : " unread");
             box.setAttribute("role", "button");
             box.tabIndex = 0;
-            box.title = m.song ? (/^(1002|2003|2004)$/.test(m.code) ? "Open the comments" : "Play the song")
+            box.title = m.song ? (NF_COMMENTS.test(m.code) ? "Open the comments" : "Play the song")
                 : m.video ? "Watch the video" : m.on ? "Open the comments" : m.link ? "Open it on Mureka" : "Mark read";
             disc.className = "mp-nf-disc";
             disc.title = kind.name;
@@ -18748,6 +18760,20 @@
         function open(m) {
 
             m.read = true;
+
+            // The comments of a song opened are all of them read
+            const about = m.song || m.on;
+
+            if (about && NF_COMMENTS.test(m.code)) {
+
+                for (const x of items) {
+
+                    if (NF_COMMENTS.test(x.code) && (x.song || x.on) === about) {
+                        x.read = true;
+                    }
+                }
+            }
+
             paint();
             host.open(m);
         }
@@ -24936,6 +24962,10 @@
 
                 clockLast = audio.currentTime;
                 clockMovedAt = Date.now();
+
+                if (!audio.paused) {
+                    wantedAt = clockMovedAt;
+                }
             }
 
             if (!isSeeking) {
@@ -31123,6 +31153,7 @@
                     insertAfterInOrder(song);
                 } else if (started === null) {
 
+                    wantedAt = Date.now();
                     started = song;
                     playFrom(song.song_id);
                 }
@@ -31147,6 +31178,7 @@
 
             const startWanted = function () {
 
+                wantedAt = Date.now();
                 showToast("Ready, playing " + (wanted.title || "Untitled"), true);
 
                 // Where the song cut off stands as its fade starts, a moment
@@ -37753,29 +37785,28 @@
         requestAnimationFrame(frame);
     }
 
-    // The song playing with no play asked for, long after an interruption:
-    // paused for good when this tab is not the one in front. True when it
-    // was paused at once, and a tab that says it is in front is looked at
+    // The song starting long after music here was last heard or asked for,
+    // whoever starts it, or started by the browser after a pause asked for:
+    // paused for good when this tab is not the one in front. It goes by what
+    // was heard, as an interruption may come without a word of it. True when
+    // it was paused at once, and a tab that says it is in front is looked at
     // first. In the app the player's page is out of view most of the time,
     // and there it plays on as before
     function stopSelfPlay() {
 
-        const at = interruptedAt;
+        const own = playAsks !== playAsksSeen;
+        const ago = Date.now() - wantedAt;
 
+        playAsksSeen = playAsks;
         interruptedAt = 0;
 
-        if (!at || isApkHost()) {
+        if (isApkHost() || (own ? ago < OWN_PLAY_MS : ago < SELF_PLAY_MS && !userPaused)) {
             return false;
         }
 
-        const ago = Date.now() - at;
-
-        dbgLog("Audio", "the browser plays the song on by itself " + Math.round(ago / 1000) + " s after the interruption, the tab "
+        dbgLog("Audio", (own ? "the song starts " : "the browser plays the song on by itself ") + Math.round(ago / 1000)
+            + " s after music was last heard or asked for" + (userPaused ? ", paused by a press" : "") + ", the tab "
             + (tabInFront() ? "in front" : "in the background"));
-
-        if (ago < SELF_PLAY_MS) {
-            return false;
-        }
 
         const stop = function () {
 
@@ -37895,6 +37926,15 @@
             if (isApkHost()) {
 
                 playOn();
+                return;
+            }
+
+            // Long after the music was last heard it is music out of
+            // nowhere, in front or not, and waits for Play
+            if (Date.now() - wantedAt > SELF_PLAY_MS) {
+
+                dbgLog("Audio", "not played on by itself, last heard or asked for " + Math.round((Date.now() - wantedAt) / 1000) + " s ago");
+                setStatus("Paused, tap Play to go on: " + (currentSong.title || "Untitled"));
                 return;
             }
 
@@ -46672,6 +46712,7 @@
             const logged = function (details) {
 
                 dbgLog("Media", action + dbgDetails(details));
+                wantedAt = Date.now();
                 fn(details);
             };
 
@@ -59045,12 +59086,16 @@
         // real stretch of not being used
         document.addEventListener("pointerdown", function () {
 
+            wantedAt = Date.now();
+
             if (!isBlackedOut()) {
                 resetIdleTimer();
             }
         }, true);
 
         document.addEventListener("keydown", function () {
+
+            wantedAt = Date.now();
 
             if (!isBlackedOut()) {
                 resetIdleTimer();
@@ -86839,9 +86884,11 @@
     // The unread count, for the badges, and an open list redrawn
     function msgCount() {
 
-        msgUnread = Math.max(msgThere, msgList.filter(function (m) {
+        // Of the newest ones Mureka counts, those opened here are read. It
+        // can count more than the page read here holds
+        msgUnread = msgList.filter(function (m) {
             return !m.read;
-        }).length);
+        }).length + Math.max(0, msgThere - msgList.length);
         paintMsgBadge();
         publishHostSoon();
 
@@ -87024,15 +87071,41 @@
 
         const m = msgById.get(String(id));
 
-        if (!m || m.read) {
+        if (m) {
+            msgMarkThese([m]);
+        }
+    }
+
+    // A song's comments read: the notifications about them are read too
+    function msgMarkSong(songId) {
+
+        msgMarkThese(Array.from(msgById.values()).filter(function (m) {
+            return NF_COMMENTS.test(m.code) && (m.song || m.on) === String(songId);
+        }));
+    }
+
+    // The list shown sets read on these same ones as they are tapped, so
+    // whether they are saved as read is told by the saved ids alone
+    function msgMarkThese(list) {
+
+        const ids = msgReadIds();
+        const fresh = list.filter(function (m) {
+            return !ids.has(m.id) && (!m.read || m.unreadThere || m.at > (msgKnownAt() || 0) * 1000);
+        });
+
+        for (const m of list) {
+            m.read = true;
+        }
+
+        if (fresh.length === 0) {
             return;
         }
 
-        const ids = msgReadIds();
+        for (const m of fresh) {
+            ids.add(m.id);
+        }
 
-        ids.add(m.id);
         msgSaveRead(ids);
-        m.read = true;
         msgCount();
 
         const left = Array.from(msgById.values()).some(function (x) {
@@ -87312,6 +87385,15 @@
 
             msgLast = page.last;
             msgCount();
+
+            // All Mureka counts were opened here, its mark not yet cleared
+            if (msgThere > 0 && msgUnread === 0) {
+
+                msgClearThere().catch(function (e) {
+                    dbgLog("Notifications", "could not mark read on Mureka, " + errText(e));
+                });
+            }
+
             msgFillNames(msgList).catch(function () {
             });
 
@@ -87499,6 +87581,11 @@
         const list = (Array.isArray(data.list) ? data.list : []).map(commentOf);
         const last = data.last_id ? String(data.last_id) : (list.length > 0 ? list[list.length - 1].id : "");
         const total = Number(data.total) || 0;
+
+        // Shown now, so what the notifications say of them is read
+        if (!after) {
+            msgMarkSong(songId);
+        }
 
         return { list: list, more: list.length >= COMMENT_PAGE && !!last, last: last, total: total };
     }
@@ -106525,6 +106612,9 @@
         + ".mp-nf-item.unread .mp-nf-said{color:#eee}"
         + ".mp-nf-pic{flex:0 0 auto;width:44px;height:44px;border-radius:6px;object-fit:cover;background:#333}";
 
+    // The kinds about a comment: one written, and being mentioned in one
+    const NF_COMMENTS = /^(1002|2003|2004)$/;
+
     // When something was written, as a short time ago
     function commentAge(at) {
 
@@ -106610,7 +106700,7 @@
             box.className = "mp-nf-item" + (m.read ? "" : " unread");
             box.setAttribute("role", "button");
             box.tabIndex = 0;
-            box.title = m.song ? (/^(1002|2003|2004)$/.test(m.code) ? "Open the comments" : "Play the song")
+            box.title = m.song ? (NF_COMMENTS.test(m.code) ? "Open the comments" : "Play the song")
                 : m.video ? "Watch the video" : m.on ? "Open the comments" : m.link ? "Open it on Mureka" : "Mark read";
             disc.className = "mp-nf-disc";
             disc.title = kind.name;
@@ -106719,6 +106809,20 @@
         function open(m) {
 
             m.read = true;
+
+            // The comments of a song opened are all of them read
+            const about = m.song || m.on;
+
+            if (about && NF_COMMENTS.test(m.code)) {
+
+                for (const x of items) {
+
+                    if (NF_COMMENTS.test(x.code) && (x.song || x.on) === about) {
+                        x.read = true;
+                    }
+                }
+            }
+
             paint();
             host.open(m);
         }

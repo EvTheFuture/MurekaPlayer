@@ -14839,6 +14839,9 @@
         + ".mp-nf-item.unread .mp-nf-said{color:#eee}"
         + ".mp-nf-pic{flex:0 0 auto;width:44px;height:44px;border-radius:6px;object-fit:cover;background:#333}";
 
+    // The kinds about a comment: one written, and being mentioned in one
+    const NF_COMMENTS = /^(1002|2003|2004)$/;
+
     // When something was written, as a short time ago
     function commentAge(at) {
 
@@ -14924,7 +14927,7 @@
             box.className = "mp-nf-item" + (m.read ? "" : " unread");
             box.setAttribute("role", "button");
             box.tabIndex = 0;
-            box.title = m.song ? (/^(1002|2003|2004)$/.test(m.code) ? "Open the comments" : "Play the song")
+            box.title = m.song ? (NF_COMMENTS.test(m.code) ? "Open the comments" : "Play the song")
                 : m.video ? "Watch the video" : m.on ? "Open the comments" : m.link ? "Open it on Mureka" : "Mark read";
             disc.className = "mp-nf-disc";
             disc.title = kind.name;
@@ -15033,6 +15036,20 @@
         function open(m) {
 
             m.read = true;
+
+            // The comments of a song opened are all of them read
+            const about = m.song || m.on;
+
+            if (about && NF_COMMENTS.test(m.code)) {
+
+                for (const x of items) {
+
+                    if (NF_COMMENTS.test(x.code) && (x.song || x.on) === about) {
+                        x.read = true;
+                    }
+                }
+            }
+
             paint();
             host.open(m);
         }
