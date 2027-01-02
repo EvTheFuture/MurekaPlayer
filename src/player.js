@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.39";
+    const VERSION = "2.1.0.40";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -17606,6 +17606,7 @@
         + ".mp-sr.stub{font-style:italic}"
         + ".mp-sr.faded{opacity:0.45}"
         + ".mp-sr.greyed:not(.playing):not(.faded)>:not(.mp-sr-hasfold){opacity:0.45}"
+        + ".mp-sr.greyed:not(.playing):not(.faded)>.mp-sr-badge.mp-sr-badge{opacity:0.8}"
         + ".mp-sr-dot{flex:0 0 auto;margin-right:0.4em;color:" + ACCENT + ";visibility:hidden;position:relative}"
         + ".mp-sr-dot.both{visibility:visible}"
         + ".mp-sr-dot.audio{visibility:visible;color:#b388ff}"
@@ -51171,6 +51172,7 @@
                 playing: String(song.song_id) === playingId,
                 greyed: e.greyed === true,
                 queued: queuedTurns.get(String(song.song_id)) || 0,
+                inSets: e.setUnder === true,
                 setColor: e.setColor || "",
                 kept: e.setKept === true
             }), {
@@ -62819,9 +62821,11 @@
         const isNew = song.is_played === false && !shared;
         const published = song.publish_state === 1;
 
-        // In the Sets view the filters do not choose the songs, so each
-        // says whether it is public. See rowBadgeShown for the others
-        const showBadge = rowBadgeShown(song, opt.inQueue === true) || (opt.inSets === true && !creatorSource);
+        // In the Sets view and under a set in a list the filters do not
+        // choose the songs, nor those listed though left out, so each says
+        // whether it is public. See rowBadgeShown for the others
+        const showBadge = rowBadgeShown(song, opt.inQueue === true)
+            || ((opt.inSets === true || opt.greyed === true) && !creatorSource);
         let badgeTitle = "";
 
         if (shared) {
@@ -62875,7 +62879,7 @@
             greyed: greyed,
             queued: turn,
             inQueue: listView === "queue",
-            inSets: !!(fold && fold.inSets),
+            inSets: !!(fold && (fold.inSets || fold.setUnder)),
             setColor: fold && fold.setColor ? fold.setColor : "",
             kept: !!(fold && fold.setKept),
             faded: dimmed || (offlineMode() && !cachedIds.has(song.song_id))
@@ -105510,6 +105514,7 @@
         + ".mp-sr.stub{font-style:italic}"
         + ".mp-sr.faded{opacity:0.45}"
         + ".mp-sr.greyed:not(.playing):not(.faded)>:not(.mp-sr-hasfold){opacity:0.45}"
+        + ".mp-sr.greyed:not(.playing):not(.faded)>.mp-sr-badge.mp-sr-badge{opacity:0.8}"
         + ".mp-sr-dot{flex:0 0 auto;margin-right:0.4em;color:" + ACCENT + ";visibility:hidden;position:relative}"
         + ".mp-sr-dot.both{visibility:visible}"
         + ".mp-sr-dot.audio{visibility:visible;color:#b388ff}"

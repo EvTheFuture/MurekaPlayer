@@ -4,6 +4,13 @@
 
 In development.
 
+- **Public and draft told apart in an opened set.** With Published
+  chosen no song in the list had a badge, as all of them are public, but
+  an opened set and the songs the filters leave out were listed there
+  without one too, drafts among them. The songs of an opened set and the
+  greyed ones now have their badge, Public, Draft or New, whatever the
+  filters show, and it is easier to read on a greyed row. In the player
+  and the web view. (2.1.0.40)
 - **The web view shows where the music plays, also when this browser is
   muted.** With No music in this browser chosen, once and then kept,
   only that choice was lit, so nothing told that the music played over

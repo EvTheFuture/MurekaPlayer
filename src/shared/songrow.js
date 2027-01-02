@@ -26,6 +26,7 @@
         + ".mp-sr.stub{font-style:italic}"
         + ".mp-sr.faded{opacity:0.45}"
         + ".mp-sr.greyed:not(.playing):not(.faded)>:not(.mp-sr-hasfold){opacity:0.45}"
+        + ".mp-sr.greyed:not(.playing):not(.faded)>.mp-sr-badge.mp-sr-badge{opacity:0.8}"
         + ".mp-sr-dot{flex:0 0 auto;margin-right:0.4em;color:" + ACCENT + ";visibility:hidden;position:relative}"
         + ".mp-sr-dot.both{visibility:visible}"
         + ".mp-sr-dot.audio{visibility:visible;color:#b388ff}"
