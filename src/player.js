@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.40";
+    const VERSION = "2.1.0.41";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -68262,23 +68262,35 @@
             addressesEl.classList.add("mp-col6");
             aboutPage.appendChild(addressesEl);
 
-            // One address with the network it is on beside it
-            const addressRow = function (url, net) {
+            // One address with the network it is on beside it, and a button
+            // to copy it, left out for words in place of an address
+            const addressRow = function (url, net, words) {
 
                 const row = document.createElement("div");
                 const link = document.createElement("span");
                 const where = document.createElement("span");
 
-                row.style.cssText = "display:flex;justify-content:space-between;gap:10px;align-items:baseline";
+                row.style.cssText = "display:flex;justify-content:space-between;gap:10px;align-items:center;min-height:30px";
 
                 // The web view spreads it the same way, the network to the right
                 row.dataset.hostSpread = "1";
                 link.textContent = url;
-                link.style.cssText = "user-select:text;-webkit-user-select:text;word-break:break-all";
+                link.style.cssText = "flex:1 1 auto;min-width:0;user-select:text;-webkit-user-select:text;word-break:break-all";
                 where.textContent = net;
-                where.style.cssText = "font-size:11px;color:#888;flex:0 0 auto";
+                where.style.cssText = "font-size:11px;color:#888;flex:0 1000 auto;min-width:5em;text-align:right";
                 row.appendChild(link);
                 row.appendChild(where);
+
+                if (!words) {
+
+                    const copyBtn = makeCopyButton(function () {
+                        return url;
+                    });
+
+                    copyBtn.title = "Copy";
+                    copyBtn.setAttribute("aria-label", "Copy " + url);
+                    row.appendChild(copyBtn);
+                }
 
                 return row;
             };
@@ -68323,7 +68335,7 @@
                 }
 
                 if (rows.length === 0) {
-                    rows.push(["Not on a hotspot or Wi-Fi right now", ""]);
+                    rows.push(["Not on a hotspot or Wi-Fi right now", "", true]);
                 }
 
                 // Where a computer connects to wireless debugging, adb
@@ -68333,7 +68345,7 @@
                     ? String(window.MurekaHost.wirelessDebugging() || "") : null;
 
                 if (adbWifi !== null) {
-                    rows.push([adbWifi === "off" ? "Off" : (adbWifi || "Looking for it"), "Wireless debugging"]);
+                    rows.push([adbWifi === "off" ? "Off" : (adbWifi || "Looking for it"), "Wireless debugging", adbWifi === "off" || !adbWifi]);
                 }
 
                 const key = JSON.stringify(rows);
@@ -68346,7 +68358,7 @@
                 addressesEl.textContent = "";
 
                 for (const r of rows) {
-                    addressesEl.appendChild(addressRow(r[0], r[1]));
+                    addressesEl.appendChild(addressRow(r[0], r[1], r[2] === true));
                 }
             };
 
@@ -97004,6 +97016,18 @@
         flex: 0 0 auto;
         text-align: right;
         padding-right: 0;
+    }
+
+    /* With a button after them, an address and its network with Copy. The
+       network gives way first, so the address stays on one line */
+    .pRow.spread > .pText + .pText:not(:last-child) {
+        flex: 0 1000 auto;
+        min-width: 5em;
+        text-align: right;
+    }
+
+    .pRow.spread > .pText ~ .pBtn:last-child {
+        flex: 0 0 auto;
     }
 
     .pRow.kv {

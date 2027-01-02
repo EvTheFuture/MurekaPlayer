@@ -5335,6 +5335,18 @@
         padding-right: 0;
     }
 
+    /* With a button after them, an address and its network with Copy. The
+       network gives way first, so the address stays on one line */
+    .pRow.spread > .pText + .pText:not(:last-child) {
+        flex: 0 1000 auto;
+        min-width: 5em;
+        text-align: right;
+    }
+
+    .pRow.spread > .pText ~ .pBtn:last-child {
+        flex: 0 0 auto;
+    }
+
     .pRow.kv {
         flex-wrap: nowrap;
         align-items: baseline;
