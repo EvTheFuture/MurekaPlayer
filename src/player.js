@@ -240,7 +240,7 @@
 
     // Player version, shown in the panel header so an update is easy to confirm
     // Keep this in sync with the version field in manifest.json
-    const VERSION = "2.1.0.41";
+    const VERSION = "2.1.0.42";
 
     // When the player started, for the startup times in the debug log
     const PLAYER_START = Date.now();
@@ -51603,7 +51603,10 @@
                 wide: ownStyle(el, "textAlign") === "left",
                 full: el.dataset.hostFull === "1",
                 log: el.dataset.hostLog === "1",
-                copy: typeof el.__copyText === "function" ? String(el.__copyText() || "") : undefined
+                copy: typeof el.__copyText === "function" ? String(el.__copyText() || "") : undefined,
+
+                // An icon here without words is an icon there too
+                copyIcon: typeof el.__copyText === "function" && !hostText(el)
             });
             return;
         }
@@ -97202,6 +97205,42 @@
         margin-left: auto;
     }
 
+    /* Copy as a small icon alone, beside what it copies */
+    html #panelPops .pBtn.copyIco.copyIco,
+    html #panelBody .pBtn.copyIco.copyIco {
+        flex: 0 0 auto;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        min-width: 0;
+        height: 36px;
+        min-height: 0;
+        margin: 0 -8px 0 0;
+        padding: 0;
+        border: none;
+        background: none;
+        color: var(--muted);
+        line-height: 0;
+    }
+
+    html #panelPops .pBtn.copyIco.copyIco:hover,
+    html #panelBody .pBtn.copyIco.copyIco:hover,
+    html #panelPops .pBtn.copyIco.copyIco.done,
+    html #panelBody .pBtn.copyIco.copyIco.done {
+        color: var(--accent);
+    }
+
+    /* All of its row level with it */
+    .pRow.spread.copies {
+        align-items: center;
+    }
+
+    .pBtn.copyIco .ico {
+        width: 20px;
+        height: 20px;
+    }
+
     /* A button that starts something of its own, ringed in cyan */
     .pBtn.ring {
         color: var(--accent);
@@ -121132,10 +121171,10 @@
             // The controls of a floated row sit in their own group
             const ctl = row.querySelector(":scope > .pCol > .pCtl");
             const kids = ctl ? Array.from(ctl.children) : Array.from(row.children);
-            // The minus and plus of a stepper stay as they are, a switch
-            // beside them is lined up like any other
+            // The minus and plus of a stepper stay as they are, as does the
+            // icon to copy, a switch beside them is lined up like any other
             const buttons = kids.filter(function (el) {
-                return el.classList.contains("pBtn") && !el.classList.contains("wide")
+                return el.classList.contains("pBtn") && !el.classList.contains("wide") && !el.classList.contains("copyIco")
                     && !/^\u2039/.test(el.textContent.trim()) && !/^[-+]$/.test(el.textContent.trim());
             });
 
@@ -121816,6 +121855,12 @@
                 row.classList.add("spread");
             }
 
+            if (node.c.some(function (child) {
+                return child.copyIcon === true;
+            })) {
+                row.classList.add("copies");
+            }
+
             // Buttons of the same width across the page, side by side
             if (node.even) {
 
@@ -121936,6 +121981,12 @@
                 count.textContent = node.parts.slice(1).join(" ");
                 btn.appendChild(label);
                 btn.appendChild(count);
+            } else if (node.copyIcon) {
+
+                btn.classList.add("copyIco");
+                btn.title = "Copy";
+                btn.setAttribute("aria-label", "Copy " + node.copy);
+                setIcon(btn, "copy");
             } else {
 
                 btn.textContent = node.s || "?";
@@ -121945,7 +121996,27 @@
             btn.addEventListener("click", function () {
 
                 // A copy button copies its text here, in this browser, not on
-                // the phone
+                // the phone. The icon turns into a tick for a moment
+                if (node.copyIcon) {
+
+                    const ok = copyText(node.copy);
+
+                    if (!ok) {
+
+                        toast("This browser could not copy it", "bad");
+                        return;
+                    }
+
+                    setIcon(btn, "check");
+                    btn.classList.add("done");
+                    setTimeout(function () {
+
+                        setIcon(btn, "copy");
+                        btn.classList.remove("done");
+                    }, 1200);
+                    return;
+                }
+
                 if (typeof node.copy === "string") {
 
                     btn.textContent = copyText(node.copy) ? "Copied" : "Not copied";

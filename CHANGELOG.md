@@ -5,9 +5,10 @@
 In development.
 
 - **Copy beside each address of the web view.** Under About, Open the
-  web view, each address has a button to copy it, the one for wireless
-  debugging too. In the web view it is copied in that browser.
-  (2.1.0.41)
+  web view, each address has a small icon to copy it, the one for
+  wireless debugging too. In the web view it is copied in that browser,
+  and the icons to copy a song's details are small icons there as well,
+  no longer buttons with the word. (2.1.0.42)
 - **Public and draft told apart in an opened set.** With Published
   chosen no song in the list had a badge, as all of them are public, but
   an opened set and the songs the filters leave out were listed there
